@@ -1,6 +1,8 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtEndian>
@@ -21,8 +23,8 @@ namespace {
 class FakePicker : public FilePicker {
 public:
     QString path;
-    void openSamples() override { if (!path.isEmpty()) emit samplesSelected({QUrl::fromLocalFile(path)}); }
-    void openWorkspace() override { if (!path.isEmpty()) emit workspaceSelected(QUrl::fromLocalFile(path)); }
+    void openSamples(const QString &) override { if (!path.isEmpty()) emit samplesSelected({QUrl::fromLocalFile(path)}); }
+    void openWorkspace(const QString &) override { if (!path.isEmpty()) emit workspaceSelected(QUrl::fromLocalFile(path)); }
     void saveWorkspace(const QUrl &) override { if (!path.isEmpty()) emit saveSelected(QUrl::fromLocalFile(path)); }
     void exportStats(const QUrl &) override { if (!path.isEmpty()) emit exportSelected(QUrl::fromLocalFile(path)); }
 };
@@ -454,29 +456,51 @@ private slots:
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QString("#FFD60A"));
-        QCOMPARE(theme.accentForeground(), QString("black"));
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QCOMPARE(theme.background(), QColor("#0e0e10"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.textSize(), 12);
+        QCOMPARE(theme.px(13), 13);
     }
 
-    void themeReadsAccent() {
+    void themeReadsThePalette() {
         QTemporaryDir dir;
         QDir(dir.path()).mkpath("theme");
-        write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\n");
+        write(dir.path() + "/theme/colors.toml",
+              "mode = \"light\"\naccent = #112233 # comment\nbg = \"#fafafa\"\nforeground = '#202020'\n");
+        write(dir.path() + "/shell.toml", "[font]\nbase-size = 16\n");
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QString("#112233"));
-        QCOMPARE(theme.accentForeground(), QString("white"));
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QCOMPARE(theme.foreground(), QColor("#202020"));
+        QVERIFY(theme.light());
+        QCOMPARE(theme.textSize(), 16);
+        QCOMPARE(theme.px(12), 16);
     }
 
-    void themeFollowsHyprlandRounding() {
-        QTemporaryDir dir;
-        const QString response = dir.filePath("response.json"), command = dir.filePath("hyprctl");
-        write(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n");
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        QTemporaryDir dir, hypr;
+        const QString response = hypr.filePath("response.json"), command = hypr.filePath("hyprctl");
+        write(command, QString("#!/bin/sh\necho >> '%1'\ncat '%2'\n").arg(hypr.filePath("calls"), response).toUtf8());
         QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
-        write(response, "{\"int\":0}");
-        Theme theme(dir.path(), nullptr, command);
-        QCOMPARE(theme.radius(), 0);
-        write(response, "{\"int\":6}");
-        QTRY_COMPARE(theme.radius(), 6);
+        write(response, "{\"int\":4}");
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *socket = events.nextPendingConnection();
+        QTRY_COMPARE(theme.radius(), 4);
+        write(response, "{\"int\":10}");
+        QTest::qWait(200);
+        socket->write("configrel");
+        socket->flush();
+        QTest::qWait(80);
+        QCOMPARE(theme.radius(), 4);
+        socket->write("oaded>>\n");
+        socket->flush();
+        QTRY_COMPARE(theme.radius(), 10);
     }
 
     void translatorFallsBackToEnglish() {
@@ -509,6 +533,216 @@ private slots:
         QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
         QCOMPARE(Translator::pluralCategory("ar", 11), QString("many"));
         QCOMPARE(Translator::pluralCategory("ja", 1), QString("other"));
+    }
+
+    void dismissingACompensationProblemHidesIt() {
+        QTemporaryDir dir;
+        FcsSample sample = testSample("panel", 4, 0, 1);
+        sample.spillover = {};
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({writeTestSample(dir.filePath("panel.fcs"), sample)});
+        backend.createCompensation();
+        // A matrix channel the file doesn't have.
+        Spillover wider = Spillover::identity({"FL1-A", "FL2-A", "FL3-A"});
+        backend.analysis().compensation = wider;
+        backend.analysis().compensate = true;
+        backend.analysis().compensationChanged();
+        QVERIFY(backend.problem().contains("FL3-A"));
+        backend.dismissProblem();
+        QVERIFY(backend.problem().isEmpty());
+    }
+
+    void aSuccessfulOpenClearsThePreviousError() {
+        QTemporaryDir dir;
+        write(dir.filePath("bad.fcs"), "definitely not FCS, but long enough to have a header......");
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({dir.filePath("bad.fcs")});
+        QVERIFY(!backend.problem().isEmpty());
+        backend.openPaths({writeTestSample(dir.filePath("good.fcs"), testSample("good", 4, 0, 1))});
+        QCOMPARE(backend.samples().size(), 1);
+        QVERIFY(backend.problem().isEmpty());
+    }
+
+    void undoingBackToTheSaveClearsTheDirtyFlag() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({writeTestSample(dir.filePath("a.fcs"), testSample("a", 8, 0, 0.5))});
+        backend.addGate(Gate::Rectangle, {{0, 0}, {1, 1}});
+        QVERIFY(backend.writeWorkspace(dir.filePath("saved.cyto")));
+        QVERIFY(!backend.dirty());
+        backend.addGate(Gate::Rectangle, {{2, 2}, {3, 3}});
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QCOMPARE(backend.analysis().gates.size(), 1);
+        QVERIFY(!backend.dirty());
+    }
+
+    void aDottedSaveNameStillGetsTheSuffix() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({writeTestSample(dir.filePath("a.fcs"), testSample("a", 4, 0, 0.5))});
+        QVERIFY(backend.writeWorkspace(dir.filePath("donor.01")));
+        QVERIFY(QFile::exists(dir.filePath("donor.01.cyto")));
+        QVERIFY(!QFile::exists(dir.filePath("donor.01")));
+    }
+
+    void aQuotedMatrixIsRefused() {
+        QStringList problems;
+        const auto loaded = Analysis::fromJson(
+            R"({"format":"cyto","compensation":{"enabled":"true","channels":["A","B"],"matrix":[["1","0.2"],["0","1"]]}})",
+            QDir::temp(), &problems, false);
+        QVERIFY(!loaded);
+        QVERIFY(problems.join(" ").contains("number") || problems.join(" ").contains("true or false"));
+    }
+
+    void aNanDoesNotPoisonTheOtherChannel() {
+        FcsSample sample;
+        sample.channels = {"FL1-A", "FL2-A"};
+        sample.events = 1;
+        sample.data = {1000.f, std::numeric_limits<float>::quiet_NaN()};
+        Spillover spill = Spillover::identity(sample.channels);
+        spill.matrix[1] = 0.2;
+        QStringList missing;
+        QString error;
+        const auto values = Compensation::apply(sample, spill, &missing, &error);
+        QCOMPARE(values[0], 1000.f);
+        QVERIFY(std::isnan(values[1]));
+    }
+
+    void disagreeingSpilloverIsReported() {
+        Analysis analysis;
+        FcsSample first = testSample("a", 2, 0, 1);
+        FcsSample second = testSample("b", 2, 0, 1);
+        second.spillover.matrix[1] = 0.4;
+        analysis.addSample(std::make_shared<const FcsSample>(first));
+        analysis.addSample(std::make_shared<const FcsSample>(second));
+        QVERIFY(analysis.spilloverDiffers(1));
+        QVERIFY(!analysis.spilloverWarnings().isEmpty());
+    }
+
+    void aRepeatedPopulationNameIsRejected() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({writeTestSample(dir.filePath("a.fcs"), testSample("a", 8, 0, 0.5))});
+        const int first = backend.addGate(Gate::Rectangle, {{0, 0}, {1, 1}});
+        const int second = backend.addGate(Gate::Rectangle, {{2, 2}, {3, 3}});
+        QVERIFY(backend.renameGate(first, "CD4"));
+        QVERIFY(!backend.renameGate(second, "CD4"));
+        QVERIFY(backend.problem().contains("already used"));
+    }
+
+    void removingTheOnlySampleWithAChannelPicksAnother() {
+        QTemporaryDir dir;
+        FcsSample scatter = testSample("scatter", 4, 0, 0.5);
+        FcsSample fluorescence;
+        fluorescence.name = "fluoro";
+        fluorescence.channels = {"FL1-A", "FL2-A"};
+        fluorescence.labels = {"CD4", "CD8"};
+        fluorescence.ranges = {262144, 262144};
+        fluorescence.events = 4;
+        fluorescence.data = {10, 20, 30, 40, 50, 60, 70, 80};
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({writeTestSample(dir.filePath("scatter.fcs"), scatter),
+                           writeTestSample(dir.filePath("fluoro.fcs"), fluorescence)});
+        backend.setCurrentSample(0);
+        QCOMPARE(backend.xChannel(), QString("FSC-A"));
+        backend.removeSample(0);
+        QVERIFY(backend.channels().contains(backend.xChannel()));
+        QVERIFY(backend.xChannel() != "FSC-A");
+    }
+
+    void aBadWorkspaceDoesNotDropTheFilesBesideIt() {
+        QTemporaryDir dir;
+        write(dir.filePath("bad.cyto"), "{");
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({dir.filePath("bad.cyto"), writeTestSample(dir.filePath("a.fcs"), testSample("a", 4, 0, 0.5))});
+        QCOMPARE(backend.samples().size(), 1);
+        QVERIFY(!backend.problem().isEmpty());
+    }
+
+    void undoingAScaleChangeReturnsToTheSave() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.openPaths({writeTestSample(dir.filePath("a.fcs"), testSample("a", 4, 0, 0.5))});
+        QVERIFY(backend.writeWorkspace(dir.filePath("a.cyto")));
+        const int before = backend.xScale();
+        backend.cycleXScale();
+        QVERIFY(backend.xScale() != before);
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QCOMPARE(backend.xScale(), before);
+        QVERIFY(!backend.dirty());
+    }
+
+    void mixedEndianIntegersComeBackInOrder() {
+        // 0x12345678 stored as $BYTEORD 2,1,4,3: file bytes 56 78 12 34.
+        const QByteArray text = "/$BYTEORD/2,1,4,3/$DATATYPE/I/$MODE/L/$PAR/1/$TOT/1/$P1B/32/$P1R/4294967296/$P1N/FSC/";
+        const qint64 textStart = 58, dataStart = textStart + text.size();
+        const QByteArray data = QByteArray::fromHex("56781234");
+        auto offset = [](qint64 v) { return QByteArray::number(v).rightJustified(8, ' '); };
+        const QByteArray file = "FCS3.1    " + offset(textStart) + offset(dataStart - 1) + offset(dataStart)
+                              + offset(dataStart + data.size() - 1) + offset(0) + offset(0) + text + data;
+        QString error;
+        const auto sample = Fcs::parse(file, &error);
+        QVERIFY2(sample, qPrintable(error));
+        QCOMPARE(sample->value(0, 0), float(0x12345678));
+    }
+
+    void spilloverInTheSupplementalTextIsRead() {
+        const QByteArray supplement = "/$SPILLOVER/2,FL1-A,FL2-A,1,0.25,0.05,1/";
+        QByteArray text = "/$DATATYPE/F/$MODE/L/$PAR/1/$TOT/1/$P1B/32/$P1N/FL1-A/$BYTEORD/1,2,3,4/"
+                          "$BEGINDATA/00000000/$ENDDATA/00000000/$BEGINSTEXT/00000000/$ENDSTEXT/00000000/";
+        const qint64 textStart = 58;
+        const qint64 supplementStart = textStart + text.size();
+        const qint64 dataStart = supplementStart + supplement.size();
+        auto put = [&](const char *key, qint64 value) {
+            text.replace(QByteArray(key) + "/00000000", QByteArray(key) + "/" + QByteArray::number(value).rightJustified(8, '0'));
+        };
+        put("$BEGINSTEXT", supplementStart);
+        put("$ENDSTEXT", supplementStart + supplement.size() - 1);
+        put("$BEGINDATA", dataStart);
+        put("$ENDDATA", dataStart + 3);
+        QByteArray data(4, '\0');
+        auto offset = [](qint64 v) { return QByteArray::number(v).rightJustified(8, ' '); };
+        // Header data offsets are 0, so the parser uses the TEXT keywords.
+        const QByteArray file = "FCS3.1    " + offset(textStart) + offset(textStart + text.size() - 1) + offset(0) + offset(0)
+                              + offset(0) + offset(0) + text + supplement + data;
+        QString error;
+        const auto sample = Fcs::parse(file, &error);
+        QVERIFY2(sample, qPrintable(error));
+        QCOMPARE(sample->spillover.channels, QStringList({"FL1-A", "FL2-A"}));
+        QCOMPARE(sample->spillover.at(0, 1), 0.25);
+    }
+
+    void anotherDatasetIsAWarningNotAFailure() {
+        FcsSample sample = testSample("next", 2, 0, 1);
+        QByteArray bytes = Fcs::write(sample);
+        bytes.replace("$NEXTDATA/0", "$NEXTDATA/8");
+        QString error;
+        const auto parsed = Fcs::parse(bytes, &error);
+        QVERIFY(parsed);
+        QVERIFY(!parsed->warnings.isEmpty());
+    }
+
+    void alreadyCompensatedDataIsNotCompensatedAgain() {
+        QTemporaryDir dir;
+        FcsSample sample = testSample("done", 4, 0, 1);
+        sample.keywords.insert("COMPENSATION", "APPLIED");
+        sample.alreadyCompensated = true;
+        // write() doesn't emit the keyword; set it by parsing a crafted file is heavier.
+        // The flag is what addSample honors.
+        Analysis analysis;
+        analysis.addSample(std::make_shared<const FcsSample>(sample));
+        QVERIFY(!analysis.compensation.isEmpty());
+        QVERIFY(!analysis.compensate);
     }
 
     // Every catalog parses, and keeps the placeholders of the English it translates.

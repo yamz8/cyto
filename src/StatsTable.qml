@@ -18,7 +18,8 @@ Item {
             spacing: 6
             Label {
                 text: qsTr("Statistics")
-                font.pixelSize: 18
+                font.pixelSize: theme.px(18)
+                color: theme.foreground
                 font.bold: true
             }
             Item { Layout.preferredWidth: 12 }
@@ -27,8 +28,8 @@ Item {
                 implicitWidth: measures.implicitWidth + 4
                 implicitHeight: 32
                 radius: Math.min(6, theme.radius)
-                color: "#1b1b20"
-                border.color: "#2c2c34"
+                color: theme.colors.selection
+                border.color: theme.colors.muted
                 Row {
                     id: measures
                     anchors.centerIn: parent
@@ -43,13 +44,13 @@ Item {
                             width: segmentLabel.implicitWidth + 24
                             height: 28
                             radius: Math.min(4, theme.radius)
-                            color: current ? theme.accent : segmentArea.containsMouse ? "#26262d" : "transparent"
+                            color: current ? theme.accent : segmentArea.containsMouse ? theme.colors.selection : "transparent"
                             Label {
                                 id: segmentLabel
                                 anchors.centerIn: parent
                                 text: segment.modelData
-                                font.pixelSize: 13
-                                color: segment.current ? theme.accentForeground : "#c8c8d0"
+                                font.pixelSize: theme.px(13)
+                                color: segment.current ? theme.accentForeground : theme.foreground
                             }
                             MouseArea {
                                 id: segmentArea
@@ -64,12 +65,12 @@ Item {
             }
             Label {
                 text: qsTr("M switches")
-                color: "#6c6c76"
-                font.pixelSize: 12
+                color: theme.colors.muted
+                font.pixelSize: theme.px(12)
                 Layout.leftMargin: 6
             }
             Item { Layout.fillWidth: true }
-            Button {
+            ThemeButton {
                 text: qsTr("Export CSV…")
                 highlighted: true
                 onClicked: backend.exportStats()
@@ -94,7 +95,7 @@ Item {
                     required property int column
                     implicitHeight: 34
                     implicitWidth: 120
-                    color: "#17171b"
+                    color: theme.colors.selection
                     Label {
                         anchors.fill: parent
                         anchors.margins: 8
@@ -102,9 +103,9 @@ Item {
                         elide: Text.ElideRight
                         verticalAlignment: Text.AlignVCenter
                         horizontalAlignment: column === 0 ? Text.AlignLeft : Text.AlignRight
-                        font.pixelSize: 12
+                        font.pixelSize: theme.px(12)
                         font.bold: true
-                        color: column === 0 ? "#b4b4bc" : theme.accent
+                        color: column === 0 ? theme.foreground : theme.accent
                     }
                     HoverHandler { id: headerHover }
                     ToolTip.visible: headerHover.hovered && column > 0
@@ -130,7 +131,7 @@ Item {
                     required property int row
                     required property int column
                     implicitHeight: 40
-                    color: row === backend.currentSample ? "#1d1d24" : row % 2 ? "#121215" : "#0f0f12"
+                    color: row === backend.currentSample ? theme.colors.selection : row % 2 ? theme.background : Qt.alpha(theme.foreground, 0.04)
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 8
@@ -141,14 +142,14 @@ Item {
                             text: model.display
                             elide: Text.ElideMiddle
                             horizontalAlignment: column === 0 ? Text.AlignLeft : Text.AlignRight
-                            font.pixelSize: 13
-                            color: model.available ? "#e4e4ea" : "#55555e"
+                            font.pixelSize: theme.px(13)
+                            color: model.available ? theme.foreground : theme.colors.muted
                         }
                         Label {
                             visible: text !== "" && column > 0
                             text: model.detail
-                            font.pixelSize: 11
-                            color: "#6c6c76"
+                            font.pixelSize: theme.px(11)
+                            color: theme.colors.muted
                         }
                     }
                     TapHandler { onTapped: backend.currentSample = row }

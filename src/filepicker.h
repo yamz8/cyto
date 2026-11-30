@@ -14,9 +14,9 @@ public:
     explicit FilePicker(QObject *parent = nullptr) : QObject(parent) {}
     virtual ~FilePicker() = default;
 
-    // One or more FCS files to add.
-    virtual void openSamples() = 0;
-    virtual void openWorkspace() = 0;
+    // One or more FCS files to add. directory is where the chooser opens.
+    virtual void openSamples(const QString &directory) = 0;
+    virtual void openWorkspace(const QString &directory) = 0;
     virtual void saveWorkspace(const QUrl &suggestedUrl) = 0;
     virtual void exportStats(const QUrl &suggestedUrl) = 0;
 

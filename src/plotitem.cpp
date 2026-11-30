@@ -1,20 +1,18 @@
 #include "plotitem.h"
 
 #include <QCursor>
+#include <QQuickWindow>
+#include <QEventLoopLocker>
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
+#include <QtConcurrent>
 #include <cmath>
+#include <memory>
 
 namespace {
 constexpr double leftMargin = 66, rightMargin = 16, topMargin = 12, bottomMargin = 48;
 constexpr double handleSize = 8, hitDistance = 7;
-
-const QColor background("#121215");
-const QColor gridColor("#1f1f25");
-const QColor axisColor("#3a3a44");
-const QColor tickText("#8a8a94");
-const QColor titleText("#c8c8d0");
 
 // Density from sparse to dense, the pseudocolor flow cytometry readers know.
 QRgb densityColor(double t) {
@@ -103,7 +101,7 @@ PlotItem::PlotItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setAcceptHoverEvents(true);
     setAntialiasing(true);
-    setFillColor(background);
+    setFillColor(m_surface);
 }
 
 void PlotItem::setBackend(Backend *backend) {
@@ -130,6 +128,43 @@ void PlotItem::setTool(int tool) {
     setCursorFor(m_hover);
 }
 
+void PlotItem::setSurface(const QColor &color) {
+    if (color == m_surface)
+        return;
+    m_surface = color;
+    setFillColor(color);
+    emit surfaceChanged();
+    update();
+}
+
+void PlotItem::setInk(const QColor &color) {
+    if (color == m_ink)
+        return;
+    m_ink = color;
+    emit inkChanged();
+    update();
+}
+
+QColor PlotItem::mix(double amount) const {
+    return QColor::fromRgbF(m_surface.redF() * (1 - amount) + m_ink.redF() * amount,
+                            m_surface.greenF() * (1 - amount) + m_ink.greenF() * amount,
+                            m_surface.blueF() * (1 - amount) + m_ink.blueF() * amount);
+}
+
+void PlotItem::updateScale() {
+    const qreal scale = window() ? window()->devicePixelRatio() : 1.0;
+    if (scale > 0 && !qFuzzyCompare(scale, contentsScale())) {
+        setContentsScale(scale);
+        stale();
+    }
+}
+
+void PlotItem::itemChange(ItemChange change, const ItemChangeData &data) {
+    QQuickPaintedItem::itemChange(change, data);
+    if (change == ItemSceneChange || change == ItemDevicePixelRatioHasChanged)
+        updateScale();
+}
+
 void PlotItem::setAccent(const QColor &accent) {
     if (accent == m_accent)
         return;
@@ -154,6 +189,7 @@ void PlotItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeomet
     QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size())
         stale();
+    updateScale();
 }
 
 QRectF PlotItem::plotArea() const {
@@ -183,14 +219,16 @@ QPointF PlotItem::gatePoint(const QPointF &pixel) const {
     // value stays finite in raw units when the gate is shown on another
     // scale: a thousand spans on a linear axis, six decades on log or arcsinh.
     auto far = [](const Axis &axis) { return axis.scale == Scale::Linear ? (axis.high - axis.low) * 1000 : 6.0; };
-    if (pixel.x() <= area.left() + 1)
+    // Only a cursor that has left the plot extends the gate off scale. A
+    // corner still inside the frame, even by a pixel, stays where it was drawn.
+    if (pixel.x() < area.left())
         scaled.setX(m_x.low - far(m_x));
-    else if (pixel.x() >= area.right() - 1)
+    else if (pixel.x() > area.right())
         scaled.setX(m_x.high + far(m_x));
     if (!m_histogram) {
-        if (pixel.y() >= area.bottom() - 1)
+        if (pixel.y() > area.bottom())
             scaled.setY(m_y.low - far(m_y));
-        else if (pixel.y() <= area.top() + 1)
+        else if (pixel.y() < area.top())
             scaled.setY(m_y.high + far(m_y));
     }
     return scaled;
@@ -248,6 +286,8 @@ void PlotItem::rebuild() {
     const auto &members = analysis.members(sample, population);
     if (m_histogram)
         renderHistogram(values, members, int(s.channels.size()), xi);
+    else if (members.size() > 40000)
+        renderDensityLater(values, members, int(s.channels.size()), xi, yi);
     else
         renderDensity(values, members, int(s.channels.size()), xi, yi);
 
@@ -264,9 +304,67 @@ void PlotItem::rebuild() {
     }
 }
 
+void PlotItem::renderDensityLater(const std::vector<float> &values, const std::vector<char> &members, int stride, int xi, int yi) {
+    std::vector<float> xs, ys;
+    xs.reserve(members.size());
+    ys.reserve(members.size());
+    for (size_t e = 0; e < members.size(); ++e) {
+        if (!members[e])
+            continue;
+        xs.push_back(values[e * stride + xi]);
+        ys.push_back(values[e * stride + yi]);
+    }
+    if (xs.empty()) {
+        m_message = tr("No events in this population.");
+        return;
+    }
+    const QRectF area = plotArea();
+    const qreal dpr = std::max(1.0, contentsScale());
+    const int w = std::max(1, int(std::ceil(area.width() * dpr))), h = std::max(1, int(std::ceil(area.height() * dpr)));
+    const Axis x = m_x, y = m_y;
+    const int generation = ++m_renderGeneration;
+    auto life = std::make_shared<QEventLoopLocker>();
+    auto future = QtConcurrent::run([xs = std::move(xs), ys = std::move(ys), x, y, w, h, dpr] {
+        std::vector<quint32> counts(size_t(w) * h, 0);
+        const double xScale = w / (x.high - x.low), yScale = h / (y.high - y.low);
+        for (size_t e = 0; e < xs.size(); ++e) {
+            const double fx = (Scales::forward(x.scale, xs[e]) - x.low) * xScale;
+            const double fy = (Scales::forward(y.scale, ys[e]) - y.low) * yScale;
+            if (!std::isfinite(fx) || !std::isfinite(fy))
+                continue;
+            const int bx = int(std::clamp(fx, 0.0, w - 1.0)), by = int(std::clamp(fy, 0.0, h - 1.0));
+            ++counts[size_t(h - 1 - by) * w + bx];
+        }
+        const quint32 peak = counts.empty() ? 0 : *std::max_element(counts.begin(), counts.end());
+        const double scale = peak ? 1.0 / std::log1p(double(peak)) : 1;
+        QImage image(w, h, QImage::Format_ARGB32_Premultiplied);
+        image.setDevicePixelRatio(dpr);
+        image.fill(Qt::transparent);
+        if (!peak)
+            return image;
+        for (int row = 0; row < h; ++row) {
+            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(row));
+            for (int column = 0; column < w; ++column) {
+                const quint32 n = counts[size_t(row) * w + column];
+                if (n)
+                    line[column] = densityColor(peak > 1 ? std::log1p(double(n)) * scale : 0.0);
+            }
+        }
+        return image;
+    });
+    future.then(this, [this, generation, life](QImage image) {
+        Q_UNUSED(life);
+        if (generation != m_renderGeneration)
+            return;
+        m_density = image;
+        update();
+    });
+}
+
 void PlotItem::renderDensity(const std::vector<float> &values, const std::vector<char> &members, int stride, int xi, int yi) {
     const QRectF area = plotArea();
-    const int w = std::max(1, int(area.width())), h = std::max(1, int(area.height()));
+    const qreal dpr = std::max(1.0, contentsScale());
+    const int w = std::max(1, int(std::ceil(area.width() * dpr))), h = std::max(1, int(std::ceil(area.height() * dpr)));
     std::vector<quint32> counts(size_t(w) * h, 0);
     const double xs = w / (m_x.high - m_x.low), ys = h / (m_y.high - m_y.low);
     qsizetype shown = 0;
@@ -290,6 +388,7 @@ void PlotItem::renderDensity(const std::vector<float> &values, const std::vector
     const quint32 peak = *std::max_element(counts.begin(), counts.end());
     const double scale = 1.0 / std::log1p(double(peak));
     m_density = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+    m_density.setDevicePixelRatio(dpr);
     m_density.fill(Qt::transparent);
     for (int row = 0; row < h; ++row) {
         QRgb *line = reinterpret_cast<QRgb *>(m_density.scanLine(row));
@@ -379,7 +478,7 @@ void PlotItem::paint(QPainter *painter) {
     painter->restore();
 
     if (!m_message.isEmpty()) {
-        painter->setPen(tickText);
+        painter->setPen(mix(0.62));
         QFont font = painter->font();
         font.setPixelSize(14);
         painter->setFont(font);
@@ -405,13 +504,13 @@ void PlotItem::drawAxes(QPainter *painter, const QRectF &area) {
             const double at = horizontal ? area.left() + t * area.width() : area.bottom() - t * area.height();
             const double length = tick.major ? 5 : 3;
             if (tick.major) {
-                painter->setPen(gridColor);
+                painter->setPen(mix(0.14));
                 if (horizontal)
                     painter->drawLine(QPointF(at, area.top()), QPointF(at, area.bottom()));
                 else
                     painter->drawLine(QPointF(area.left(), at), QPointF(area.right(), at));
             }
-            painter->setPen(axisColor);
+            painter->setPen(mix(0.32));
             if (horizontal)
                 painter->drawLine(QPointF(at, area.bottom()), QPointF(at, area.bottom() + length));
             else
@@ -423,7 +522,7 @@ void PlotItem::drawAxes(QPainter *painter, const QRectF &area) {
             if (std::abs(at - lastLabel) < size)
                 continue;
             lastLabel = at;
-            painter->setPen(tickText);
+            painter->setPen(mix(0.62));
             if (horizontal)
                 painter->drawText(QRectF(at - 40, area.bottom() + 6, 80, 16), Qt::AlignHCenter | Qt::AlignTop, tick.label);
             else
@@ -434,14 +533,14 @@ void PlotItem::drawAxes(QPainter *painter, const QRectF &area) {
     drawTicks(m_x, true);
     if (m_y.valid)
         drawTicks(m_y, false);
-    painter->setPen(QPen(axisColor, 1));
+    painter->setPen(QPen(mix(0.32), 1));
     painter->drawLine(area.bottomLeft(), area.bottomRight());
     painter->drawLine(area.bottomLeft(), area.topLeft());
 
     QFont title = font;
     title.setPixelSize(12);
     painter->setFont(title);
-    painter->setPen(titleText);
+    painter->setPen(mix(0.82));
     const QString xTitle = m_backend ? m_backend->analysis().displayName(m_x.channel) : m_x.channel;
     painter->drawText(QRectF(area.left(), area.bottom() + 24, area.width(), 20), Qt::AlignHCenter | Qt::AlignTop, xTitle);
     const QString yTitle = m_histogram ? tr("Events") : m_backend ? m_backend->analysis().displayName(m_y.channel) : m_y.channel;
@@ -496,7 +595,7 @@ void PlotItem::drawGate(QPainter *painter, Gate::Type type, const QVector<QPoint
             at.setY(seen.top() + 3);
         at.setX(std::clamp(at.x(), area.left(), std::max(area.left(), area.right() - size.width())));
         const QRectF tag(at, size);
-        QColor plate = background;
+        QColor plate = m_surface;
         plate.setAlphaF(0.85);
         painter->setPen(Qt::NoPen);
         painter->setBrush(plate);
@@ -507,7 +606,7 @@ void PlotItem::drawGate(QPainter *painter, Gate::Type type, const QVector<QPoint
     }
 
     if (selected) {
-        painter->setPen(QPen(background, 1));
+        painter->setPen(QPen(m_surface, 1));
         painter->setBrush(m_accent);
         for (const QPointF &h : handles(type, points)) {
             const QPointF p = type == Gate::Range ? QPointF(toPixel(h).x(), area.center().y()) : toPixel(h);

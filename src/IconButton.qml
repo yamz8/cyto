@@ -8,13 +8,14 @@ ToolButton {
     property string kind
     property string tip
     checkable: true
+    Material.roundedScale: theme.radius
     implicitWidth: 36
     implicitHeight: 36
     contentItem: Item {
         ToolIcon {
             anchors.centerIn: parent
             kind: button.kind
-            color: button.checked ? theme.accent : button.enabled ? "#d6d6dc" : "#55555e"
+            color: button.checked ? theme.accent : button.enabled ? theme.foreground : theme.colors.muted
         }
     }
     ToolTip.visible: hovered

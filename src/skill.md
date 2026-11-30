@@ -19,8 +19,10 @@ files are only ever read.
 
 - `cyto info sample.fcs --json`: events, every channel's name (`$PnN`), stain
   label (`$PnS`), suggested scale, and its 1st percentile, median, and 99th
-  percentile, plus the channels of any spillover matrix in the file. Run it
-  before writing gates, to see the channel names and where the values sit.
+  percentile, plus the spillover matrix (`spillover.channels` and
+  `spillover.matrix`, row-major, the same layout as a workspace). Copy that
+  matrix into `compensation` rather than inventing one. Run it before writing
+  gates, to see the channel names and where the values sit.
 - `cyto check analysis.cyto --json`: every problem with the JSON, the gate
   tree, the samples, and the compensation, plus the population paths. Fix all
   of them.
@@ -74,8 +76,9 @@ files are only ever read.
 - `compensation.matrix` is the spillover matrix, one row per channel in
   `channels`: row i is how much of channel i's dye each detector sees, so the
   diagonal is 1. Gates apply to compensated values when `enabled` is true.
-  FCS files usually carry their own in `$SPILLOVER`; `cyto info` shows which
-  channels it covers.
+  FCS files usually carry their own in `$SPILLOVER`; `cyto info --json` prints
+  the channels and the matrix values to copy here. If `warnings` says the file
+  is already compensated, leave `enabled` false.
 - `scales` only sets how the window draws each channel; leave it out if unsure.
 - The window also saves `views` and `population` (which axes it showed where);
   keep them as they are when editing a saved workspace.

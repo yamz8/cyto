@@ -8,14 +8,15 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     signal renameRequested(int id)
-    color: "#121215"
+    signal removeRequested(int index)
+    color: theme.background
     Material.roundedScale: theme.radius
 
     Rectangle {
         anchors.right: parent.right
         width: 1
         height: parent.height
-        color: "#24242b"
+        color: theme.colors.selection
     }
 
     component SectionTitle: RowLayout {
@@ -29,15 +30,15 @@ Rectangle {
         Label {
             id: title
             color: theme.accent
-            font.pixelSize: 12
+            font.pixelSize: theme.px(12)
             font.capitalization: Font.AllUppercase
             font.letterSpacing: 0.6
             font.bold: true
         }
         Label {
             id: count
-            color: "#6c6c76"
-            font.pixelSize: 12
+            color: theme.colors.muted
+            font.pixelSize: theme.px(12)
         }
         Item { Layout.fillWidth: true }
         Row { id: tail }
@@ -53,7 +54,8 @@ Rectangle {
             detail: backend.samples.length.toLocaleString(Qt.locale(), 'f', 0)
             ToolButton {
                 text: "+"
-                font.pixelSize: 17
+                font.pixelSize: theme.px(17)
+                Material.roundedScale: theme.radius
                 implicitWidth: 32
                 implicitHeight: 32
                 onClicked: backend.addSamples()
@@ -79,6 +81,7 @@ Rectangle {
                 width: ListView.view.width
                 height: 44
                 highlighted: index === backend.currentSample
+                Material.roundedScale: theme.radius
                 onClicked: backend.currentSample = index
                 contentItem: RowLayout {
                     spacing: 8
@@ -89,13 +92,16 @@ Rectangle {
                             Layout.fillWidth: true
                             text: sampleRow.modelData.name
                             elide: Text.ElideMiddle
-                            font.pixelSize: 13
-                            color: sampleRow.highlighted ? "#ffffff" : "#d6d6dc"
+                            font.pixelSize: theme.px(13)
+                            color: theme.foreground
                         }
                         Label {
-                            text: qsTr("%Ln events", "", sampleRow.modelData.events)
-                            font.pixelSize: 11
-                            color: "#7a7a84"
+                            text: {
+                                const language = translator.language
+                                return qsTr("%Ln events", "", sampleRow.modelData.events)
+                            }
+                            font.pixelSize: theme.px(11)
+                            color: theme.colors.muted
                         }
                     }
                     ToolButton {
@@ -103,8 +109,9 @@ Rectangle {
                         text: "✕"
                         implicitWidth: 28
                         implicitHeight: 28
-                        font.pixelSize: 11
-                        onClicked: backend.removeSample(sampleRow.index)
+                        font.pixelSize: theme.px(11)
+                        Material.roundedScale: theme.radius
+                        onClicked: root.removeRequested(sampleRow.index)
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Remove from the analysis (Shift + Delete); the file stays on disk")
                     }
@@ -132,6 +139,7 @@ Rectangle {
                 width: ListView.view.width
                 height: 40
                 highlighted: modelData.id === backend.currentPopulation
+                Material.roundedScale: theme.radius
                 onClicked: backend.currentPopulation = modelData.id
                 onDoubleClicked: if (modelData.id !== 0) root.renameRequested(modelData.id)
                 ToolTip.visible: hovered && modelData.axes !== ""
@@ -144,28 +152,34 @@ Rectangle {
                         Layout.preferredWidth: 8
                         Layout.preferredHeight: 8
                         radius: row.modelData.id === 0 ? 4 : Math.min(2, theme.radius)
-                        color: row.modelData.id === backend.selectedGate || row.highlighted ? theme.accent : "#4a4a54"
+                        color: row.modelData.id === backend.selectedGate || row.highlighted ? theme.accent : theme.colors.muted
                     }
                     Label {
                         Layout.fillWidth: true
                         text: row.modelData.name
                         elide: Text.ElideRight
-                        font.pixelSize: 13
+                        font.pixelSize: theme.px(13)
                         font.bold: row.highlighted
-                        color: row.highlighted ? "#ffffff" : "#d6d6dc"
+                        color: theme.foreground
                     }
                     Label {
                         visible: row.modelData.id !== 0
-                        text: row.modelData.available ? row.modelData.percent.toLocaleString(Qt.locale(), 'f', 1) + " %" : "—"
-                        font.pixelSize: 12
+                        text: {
+                            const language = translator.language
+                            return row.modelData.available ? row.modelData.percent.toLocaleString(Qt.locale(), 'f', 1) + " %" : "—"
+                        }
+                        font.pixelSize: theme.px(12)
                         color: theme.accent
                     }
                     Label {
                         Layout.preferredWidth: 64
                         horizontalAlignment: Text.AlignRight
-                        text: row.modelData.available ? row.modelData.count.toLocaleString(Qt.locale(), 'f', 0) : ""
-                        font.pixelSize: 12
-                        color: "#7a7a84"
+                        text: {
+                            const language = translator.language
+                            return row.modelData.available ? row.modelData.count.toLocaleString(Qt.locale(), 'f', 0) : ""
+                        }
+                        font.pixelSize: theme.px(12)
+                        color: theme.colors.muted
                     }
                 }
             }
@@ -176,8 +190,8 @@ Rectangle {
             Layout.margins: 16
             visible: backend.populations.length <= 1
             wrapMode: Text.Wrap
-            color: "#6c6c76"
-            font.pixelSize: 12
+            color: theme.colors.muted
+            font.pixelSize: theme.px(12)
             text: qsTr("Draw a gate on the plot with R, P, or E. Double-click a gate to look inside it.")
         }
     }

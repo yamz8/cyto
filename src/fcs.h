@@ -35,6 +35,10 @@ struct FcsSample {
     std::vector<float> data; // events × channels, row-major
     Spillover spillover;
     QHash<QString, QString> keywords; // upper-cased keys
+    // The file opened, but something in it was left out or should not be trusted.
+    QStringList warnings;
+    // A keyword said the stored values are already compensated.
+    bool alreadyCompensated = false;
 
     int channelIndex(const QString &channel) const { return channels.indexOf(channel); }
     float value(qsizetype event, int channel) const { return data[event * channels.size() + channel]; }

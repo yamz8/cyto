@@ -13,6 +13,7 @@
         <file alias="RenameDialog.qml">RenameDialog.qml</file>
         <file alias="UnsavedDialog.qml">UnsavedDialog.qml</file>
         <file alias="ShortcutOverlay.qml">ShortcutOverlay.qml</file>
+        <file alias="ThemeButton.qml">ThemeButton.qml</file>
         <file alias="skill.md">skill.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

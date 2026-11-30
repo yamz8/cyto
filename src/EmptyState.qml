@@ -25,27 +25,28 @@ ColumnLayout {
         Layout.topMargin: 8
         horizontalAlignment: Text.AlignHCenter
         text: qsTr("Drop FCS files here")
-        font.pixelSize: 22
+        font.pixelSize: theme.px(22)
+        color: theme.foreground
         font.bold: true
     }
     Label {
         Layout.fillWidth: true
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        color: "#9a9aa4"
-        font.pixelSize: 14
+        color: theme.colors.muted
+        font.pixelSize: theme.px(14)
         text: qsTr("Gate one sample, and the same gates apply to every sample you add. Your files are only read, never changed.")
     }
     RowLayout {
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: 6
         spacing: 10
-        Button {
+        ThemeButton {
             text: qsTr("Add FCS files…")
             highlighted: true
             onClicked: root.addFiles()
         }
-        Button {
+        ThemeButton {
             text: qsTr("Open workspace…")
             flat: true
             onClicked: root.openWorkspace()
@@ -54,8 +55,8 @@ ColumnLayout {
     Label {
         Layout.fillWidth: true
         horizontalAlignment: Text.AlignHCenter
-        color: "#6c6c76"
-        font.pixelSize: 12
+        color: theme.colors.muted
+        font.pixelSize: theme.px(12)
         text: qsTr("Ctrl + O adds files · Ctrl + Shift + O opens a workspace · ? lists every shortcut")
     }
 }

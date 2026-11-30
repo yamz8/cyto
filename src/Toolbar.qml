@@ -12,7 +12,7 @@ Rectangle {
     signal showHelp()
 
     implicitHeight: 52
-    color: "#141417"
+    color: theme.background
     Material.roundedScale: theme.radius
 
     readonly property var scaleNames: [qsTr("Linear"), qsTr("Log"), qsTr("Arcsinh")]
@@ -22,12 +22,12 @@ Rectangle {
         anchors.bottom: parent.bottom
         width: parent.width
         height: 1
-        color: "#24242b"
+        color: theme.colors.selection
     }
 
     component AxisLabel: Label {
-        color: "#8a8a94"
-        font.pixelSize: 12
+        color: theme.colors.muted
+        font.pixelSize: theme.px(12)
         font.bold: true
     }
 
@@ -39,6 +39,7 @@ Rectangle {
 
         AxisLabel { text: "X" }
         ComboBox {
+            Material.roundedScale: theme.radius
             id: xBox
             Layout.fillWidth: true
             Layout.preferredWidth: 190
@@ -53,6 +54,7 @@ Rectangle {
             ToolTip.text: qsTr("X axis channel (X, Shift + X)")
         }
         ComboBox {
+            Material.roundedScale: theme.radius
             Layout.fillWidth: true
             Layout.preferredWidth: 112
             Layout.maximumWidth: 112
@@ -69,6 +71,7 @@ Rectangle {
         Item { Layout.preferredWidth: 6 }
         AxisLabel { text: "Y"; opacity: backend.histogram ? 0.35 : 1 }
         ComboBox {
+            Material.roundedScale: theme.radius
             Layout.fillWidth: true
             Layout.preferredWidth: 190
             Layout.maximumWidth: 190
@@ -82,6 +85,7 @@ Rectangle {
             ToolTip.text: qsTr("Y axis channel (Y, Shift + Y)")
         }
         ComboBox {
+            Material.roundedScale: theme.radius
             Layout.fillWidth: true
             Layout.preferredWidth: 112
             Layout.maximumWidth: 112
@@ -105,6 +109,7 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         Switch {
+            Material.roundedScale: theme.radius
             text: qsTr("Compensate")
             enabled: backend.compensationChannels.length > 0
             checked: backend.compensate
@@ -115,7 +120,7 @@ Rectangle {
                           ? qsTr("Apply the spillover matrix (C)")
                           : qsTr("None of the files carries a spillover matrix; add one with Matrix…")
         }
-        Button {
+        ThemeButton {
             text: qsTr("Matrix…")
             flat: true
             enabled: root.enabledAxes
@@ -124,10 +129,11 @@ Rectangle {
             ToolTip.delay: 600
             ToolTip.text: qsTr("Edit the compensation matrix (Shift + C)")
         }
-        Button {
+        ThemeButton {
             text: qsTr("Statistics")
             flat: true
-            Material.foreground: root.statsVisible ? theme.accent : "#d6d6dc"
+            Material.foreground: root.statsVisible ? theme.accent : theme.foreground
+            Material.roundedScale: theme.radius
             enabled: root.enabledAxes
             onClicked: root.toggleStats()
             ToolTip.visible: hovered
@@ -136,7 +142,8 @@ Rectangle {
         }
         ToolButton {
             text: "?"
-            font.pixelSize: 15
+            font.pixelSize: theme.px(15)
+            Material.roundedScale: theme.radius
             onClicked: root.showHelp()
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Keyboard shortcuts (?)")

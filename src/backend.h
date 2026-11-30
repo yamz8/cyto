@@ -1,10 +1,13 @@
 #pragma once
 
 #include <QAbstractTableModel>
+#include <QEventLoopLocker>
+#include <QJsonObject>
 #include <QObject>
 #include <QPointF>
 #include <QUrl>
 #include <QVariantList>
+#include <memory>
 
 #include "analysis.h"
 
@@ -63,6 +66,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY fileChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
@@ -102,8 +106,11 @@ public:
     bool canResetCompensation() const;
 
     QString problem();
-    QString notice() const { return m_notice; }
+    QString notice() const;
     bool dirty() const { return m_dirty; }
+    bool loading() const { return m_loading > 0; }
+    // Tests stay synchronous. The window turns this on so opening a file doesn't freeze it.
+    void setAsyncLoads(bool async) { m_asyncLoads = async; }
     QString fileName() const;
     QString workspacePath() const { return m_path; }
     bool canUndo() const { return !m_undo.isEmpty(); }
@@ -152,12 +159,15 @@ public:
     Q_INVOKABLE void redo();
     Q_INVOKABLE void dismissProblem();
     Q_INVOKABLE void dismissNotice();
+    // Retranslate strings that were built in C++, after the Omarchy language changes.
+    void retranslate();
 
     // Every population's count for the current sample, by id.
     PopulationStats currentStats(int population);
 
 signals:
     void samplesChanged();
+    void loadingChanged();
     void currentSampleChanged();
     void populationsChanged();
     void currentPopulationChanged();
@@ -185,18 +195,35 @@ private:
         QVector<Gate> gates;
         Spillover compensation;
         bool compensate = false;
+        QHash<QString, Scale> scales;
         int population = 0;
         int selected = 0;
     };
+    struct ReadResult {
+        QString path;
+        std::optional<FcsSample> sample;
+        QString error;
+    };
 
-    void addSample(const QString &path, QStringList *problems);
+    void addSample(const FcsSample &sample, QStringList *warnings);
     void remember();
     void restore(const Snapshot &snapshot);
     Snapshot snapshot() const;
     void gatesEdited();
     void setDirty(bool dirty);
-    void setProblem(const QString &problem);
-    void setNotice(const QString &notice);
+    // Compared with the last save, so undoing back to it is clean again.
+    QJsonObject content() const;
+    void noteSaved();
+    void touch();
+    void setProblem(const QString &source, const QStringList &args = {});
+    void setNotice(const QString &source, const QStringList &args = {});
+    QString translated(const QString &source, const QStringList &args) const;
+    QString liveProblem();
+    void beginLoad();
+    void endLoad();
+    void finishOpen(const QList<ReadResult> &results, const QStringList &earlierProblems);
+    static QList<ReadResult> readFiles(const QStringList &paths);
+    static QString withSuffix(const QString &path, const QString &suffix);
     void pickDefaultAxes();
     void rememberView();
     void everythingChanged();
@@ -214,7 +241,17 @@ private:
     QHash<int, View> m_views;
     QVector<Snapshot> m_undo, m_redo;
     QString m_path;
-    QString m_problem;
-    QString m_notice;
+    // English source plus arguments, translated when shown, so a language
+    // switch doesn't leave the banner in the old language.
+    QString m_problemSource, m_noticeSource;
+    QStringList m_problemArgs, m_noticeArgs;
+    // The live compensation/warning text the user has dismissed.
+    QString m_dismissedLive;
+    QJsonObject m_saved;
     bool m_dirty = false;
+    bool m_asyncLoads = false;
+    int m_loading = 0;
+    int m_loadGeneration = 0;
+    // Keeps the process alive until a file read that outlived its window finishes.
+    QList<std::shared_ptr<QEventLoopLocker>> m_loads;
 };

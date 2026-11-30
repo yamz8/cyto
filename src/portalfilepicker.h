@@ -14,8 +14,8 @@ class PortalFilePicker : public FilePicker {
 public:
     explicit PortalFilePicker(QObject *parent = nullptr);
 
-    void openSamples() override;
-    void openWorkspace() override;
+    void openSamples(const QString &directory) override;
+    void openWorkspace(const QString &directory) override;
     void saveWorkspace(const QUrl &suggestedUrl) override;
     void exportStats(const QUrl &suggestedUrl) override;
 

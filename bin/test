@@ -15,3 +15,4 @@ done
 # Every command, against the real binary.
 "$ROOT/bin/build" >/dev/null
 "$ROOT/tests/cli.sh" "$ROOT/build/cyto"
+"$ROOT/bin/i18n-check"

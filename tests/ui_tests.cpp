@@ -24,8 +24,8 @@ namespace {
 class FakePicker : public FilePicker {
 public:
     QString path;
-    void openSamples() override { if (!path.isEmpty()) emit samplesSelected({QUrl::fromLocalFile(path)}); }
-    void openWorkspace() override { if (!path.isEmpty()) emit workspaceSelected(QUrl::fromLocalFile(path)); }
+    void openSamples(const QString &) override { if (!path.isEmpty()) emit samplesSelected({QUrl::fromLocalFile(path)}); }
+    void openWorkspace(const QString &) override { if (!path.isEmpty()) emit workspaceSelected(QUrl::fromLocalFile(path)); }
     void saveWorkspace(const QUrl &) override {
         if (!path.isEmpty())
             emit saveSelected(QUrl::fromLocalFile(path));

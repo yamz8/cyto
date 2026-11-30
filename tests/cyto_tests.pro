@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 testlib dbus
+QT += core gui qml quick quickcontrols2 testlib dbus network concurrent
 CONFIG += c++20 testcase
 TARGET = cyto_tests
 TEMPLATE = app

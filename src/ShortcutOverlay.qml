@@ -18,8 +18,8 @@ Popup {
     Overlay.modal: Rectangle { color: "#a0000000" }
 
     background: Rectangle {
-        color: "#17171b"
-        border.color: "#2a2a31"
+        color: theme.background
+        border.color: theme.colors.selection
         radius: theme.radius
     }
 
@@ -58,7 +58,7 @@ Popup {
             ["Ctrl + S", qsTr("Save the workspace")],
             ["Ctrl + Shift + S", qsTr("Save as")],
             ["Ctrl + E", qsTr("Export statistics as CSV")],
-            ["Shift + Delete", qsTr("Remove the sample")],
+            ["Shift + Delete", qsTr("Remove the sample (asks first)")],
             ["?", qsTr("Show or hide shortcuts")],
             ["Q", qsTr("Quit")]
         ]}
@@ -93,7 +93,8 @@ Popup {
             spacing: 16
             Label {
                 text: qsTr("Keyboard shortcuts")
-                font.pixelSize: 18
+                font.pixelSize: theme.px(18)
+                color: theme.foreground
                 font.bold: true
             }
             GridLayout {
@@ -110,7 +111,7 @@ Popup {
                         Label {
                             text: modelData.title
                             color: theme.accent
-                            font.pixelSize: 12
+                            font.pixelSize: theme.px(12)
                             font.capitalization: Font.AllUppercase
                             font.letterSpacing: 0.6
                         }
@@ -123,19 +124,19 @@ Popup {
                                     Layout.preferredWidth: 136
                                     Layout.preferredHeight: 22
                                     radius: Math.min(4, theme.radius)
-                                    color: "#232329"
+                                    color: theme.colors.selection
                                     Label {
                                         anchors.centerIn: parent
                                         text: modelData[0]
-                                        font.pixelSize: 12
-                                        color: "#d6d6dc"
+                                        font.pixelSize: theme.px(12)
+                                        color: theme.foreground
                                     }
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: modelData[1]
-                                    font.pixelSize: 13
-                                    color: "#b4b4bc"
+                                    font.pixelSize: theme.px(13)
+                                    color: theme.foreground
                                     wrapMode: Text.Wrap
                                 }
                             }
