@@ -69,6 +69,8 @@ int main(int argc, char *argv[]) {
     Theme theme;
     PortalFilePicker picker;
     Backend backend(&picker);
+    // Reading an FCS file stays off the GUI thread, so the window can open first.
+    backend.setAsyncLoads(true);
     QStringList files;
     for (const QString &file : args.positionalArguments())
         files << QFileInfo(file).absoluteFilePath();
@@ -76,6 +78,7 @@ int main(int argc, char *argv[]) {
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);

@@ -12,10 +12,12 @@ ApplicationWindow {
     minimumHeight: 560
     visible: true
     title: (backend.dirty ? "• " : "") + backend.fileName + " — Cyto"
-    color: "#0e0e10"
+    color: theme.background
 
-    Material.theme: Material.Dark
+    Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
+    Material.background: theme.background
+    Material.foreground: theme.foreground
     Material.roundedScale: theme.radius
 
     property bool statsVisible: false
@@ -23,11 +25,12 @@ ApplicationWindow {
     // Runs once the workspace is saved, for a quit or an open that asked first.
     property var afterSave: null
     readonly property bool hasSamples: backend.samples.length > 0
-    readonly property bool dialogOpen: unsaved.visible || rename.visible || compensation.visible || help.visible
+    readonly property bool dialogOpen: unsaved.visible || rename.visible || compensation.visible || help.visible || removeSample.visible
 
-    // Asks before unsaved gates would be lost, then does the thing.
+    // Asks before unsaved work would be lost, including gates left after the
+    // last sample was removed, then does the thing.
     function guard(action) {
-        if (backend.dirty && hasSamples) {
+        if (backend.dirty) {
             unsaved.action = action
             unsaved.open()
         } else {
@@ -46,7 +49,7 @@ ApplicationWindow {
     }
 
     onClosing: (close) => {
-        if (!quitting && backend.dirty && hasSamples) {
+        if (!quitting && backend.dirty) {
             close.accepted = false
             quit()
         }
@@ -63,48 +66,48 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: !unsaved.visible && !rename.visible && !compensation.visible; onActivated: help.visible ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.quit() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.stepSample(1) }
-    Shortcut { sequence: "Shift+Space"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.stepSample(-1) }
-    Shortcut { sequence: "Ctrl+O"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.addSamples() }
-    Shortcut { sequence: "Ctrl+Shift+O"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.guard(() => backend.openWorkspace()) }
-    Shortcut { sequence: "Ctrl+S"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: { win.afterSave = null; backend.saveWorkspace() } }
-    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: { win.afterSave = null; backend.saveWorkspaceAs() } }
-    Shortcut { sequence: "Ctrl+E"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.exportStats() }
-    Shortcut { sequences: ["Ctrl+Z"]; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.undo() }
-    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.redo() }
-    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.setTool(0) }
-    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: win.setTool(1) }
-    Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: win.setTool(2) }
-    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: win.setTool(3) }
-    Shortcut { sequence: "H"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: backend.histogram = !backend.histogram }
-    Shortcut { sequence: "X"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.cycleXChannel(1) }
-    Shortcut { sequence: "Shift+X"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.cycleXChannel(-1) }
-    Shortcut { sequence: "Y"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !backend.histogram; onActivated: backend.cycleYChannel(1) }
-    Shortcut { sequence: "Shift+Y"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !backend.histogram; onActivated: backend.cycleYChannel(-1) }
-    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.swapAxes() }
-    Shortcut { sequence: "L"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.cycleXScale() }
-    Shortcut { sequence: "Shift+L"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !backend.histogram; onActivated: backend.cycleYScale() }
-    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && backend.compensationChannels.length > 0; onActivated: backend.compensate = !backend.compensate }
-    Shortcut { sequence: "Shift+C"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: compensation.open() }
-    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.statsVisible = !win.statsVisible }
-    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.statsVisible; onActivated: backend.stats.cycleMeasure() }
-    Shortcut { sequence: "F2"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.renameSelected() }
-    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && backend.selectedGate !== 0; onActivated: backend.deleteGate(backend.selectedGate) }
-    Shortcut { sequence: "Shift+Delete"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && win.hasSamples; onActivated: backend.removeSample(backend.currentSample) }
-    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !win.statsVisible; onActivated: backend.stepPopulation(-1) }
-    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !win.statsVisible; onActivated: backend.stepPopulation(1) }
-    Shortcut { sequence: "Left"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !win.statsVisible; onActivated: backend.openParent() }
+    Shortcut { sequence: "?";  enabled: !unsaved.visible && !rename.visible && !compensation.visible; onActivated: help.visible ? help.close() : help.open() }
+    Shortcut { sequence: "Q";  enabled: !win.dialogOpen; onActivated: win.quit() }
+    Shortcut { sequence: "Space";  enabled: !win.dialogOpen; onActivated: backend.stepSample(1) }
+    Shortcut { sequence: "Shift+Space";  enabled: !win.dialogOpen; onActivated: backend.stepSample(-1) }
+    Shortcut { sequence: "Ctrl+O";  enabled: !win.dialogOpen; onActivated: backend.addSamples() }
+    Shortcut { sequence: "Ctrl+Shift+O";  enabled: !win.dialogOpen; onActivated: win.guard(() => backend.openWorkspace()) }
+    Shortcut { sequence: "Ctrl+S";  enabled: !win.dialogOpen; onActivated: { win.afterSave = null; backend.saveWorkspace() } }
+    Shortcut { sequence: "Ctrl+Shift+S";  enabled: !win.dialogOpen; onActivated: { win.afterSave = null; backend.saveWorkspaceAs() } }
+    Shortcut { sequence: "Ctrl+E";  enabled: !win.dialogOpen; onActivated: backend.exportStats() }
+    Shortcut { sequences: ["Ctrl+Z"];  enabled: !win.dialogOpen; onActivated: backend.undo() }
+    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"];  enabled: !win.dialogOpen; onActivated: backend.redo() }
+    Shortcut { sequence: "V";  enabled: !win.dialogOpen; onActivated: win.setTool(0) }
+    Shortcut { sequence: "R";  enabled: !win.dialogOpen && win.hasSamples; onActivated: win.setTool(1) }
+    Shortcut { sequence: "P";  enabled: !win.dialogOpen && win.hasSamples; onActivated: win.setTool(2) }
+    Shortcut { sequence: "E";  enabled: !win.dialogOpen && win.hasSamples; onActivated: win.setTool(3) }
+    Shortcut { sequence: "H";  enabled: !win.dialogOpen && win.hasSamples; onActivated: backend.histogram = !backend.histogram }
+    Shortcut { sequence: "X";  enabled: !win.dialogOpen; onActivated: backend.cycleXChannel(1) }
+    Shortcut { sequence: "Shift+X";  enabled: !win.dialogOpen; onActivated: backend.cycleXChannel(-1) }
+    Shortcut { sequence: "Y";  enabled: !win.dialogOpen && !backend.histogram; onActivated: backend.cycleYChannel(1) }
+    Shortcut { sequence: "Shift+Y";  enabled: !win.dialogOpen && !backend.histogram; onActivated: backend.cycleYChannel(-1) }
+    Shortcut { sequence: "S";  enabled: !win.dialogOpen; onActivated: backend.swapAxes() }
+    Shortcut { sequence: "L";  enabled: !win.dialogOpen; onActivated: backend.cycleXScale() }
+    Shortcut { sequence: "Shift+L";  enabled: !win.dialogOpen && !backend.histogram; onActivated: backend.cycleYScale() }
+    Shortcut { sequence: "C";  enabled: !win.dialogOpen && backend.compensationChannels.length > 0; onActivated: backend.compensate = !backend.compensate }
+    Shortcut { sequence: "Shift+C";  enabled: !win.dialogOpen && win.hasSamples; onActivated: compensation.open() }
+    Shortcut { sequence: "T";  enabled: !win.dialogOpen; onActivated: win.statsVisible = !win.statsVisible }
+    Shortcut { sequence: "M";  enabled: !win.dialogOpen && win.statsVisible; onActivated: backend.stats.cycleMeasure() }
+    Shortcut { sequence: "F2";  enabled: !win.dialogOpen; onActivated: win.renameSelected() }
+    Shortcut { sequences: ["Delete", "Backspace"];  enabled: !win.dialogOpen && backend.selectedGate !== 0; onActivated: backend.deleteGate(backend.selectedGate) }
+    Shortcut { sequence: "Shift+Delete";  enabled: !win.dialogOpen && win.hasSamples; onActivated: removeSample.ask(backend.currentSample) }
+    Shortcut { sequence: "Up";  enabled: !win.dialogOpen && !win.statsVisible; onActivated: backend.stepPopulation(-1) }
+    Shortcut { sequence: "Down";  enabled: !win.dialogOpen && !win.statsVisible; onActivated: backend.stepPopulation(1) }
+    Shortcut { sequence: "Left";  enabled: !win.dialogOpen && !win.statsVisible; onActivated: backend.openParent() }
     Shortcut {
         sequences: ["Right", "Return", "Enter"]
-        context: Qt.ApplicationShortcut
+        
         enabled: !win.dialogOpen && !win.statsVisible
         onActivated: plot.drawing ? plot.finishPolygon() : backend.openGate(backend.selectedGate)
     }
     Shortcut {
         sequence: "Esc"
-        context: Qt.ApplicationShortcut
+        
         enabled: !win.dialogOpen
         onActivated: {
             if (plot.drawing) plot.cancelDrawing()
@@ -154,7 +157,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 visible: backend.problem !== ""
                 implicitHeight: problemText.implicitHeight + 20
-                color: "#2a1517"
+                color: Qt.alpha(theme.colors.red, theme.light ? 0.16 : 0.28)
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
@@ -164,8 +167,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: backend.problem
                         wrapMode: Text.Wrap
-                        color: "#f2b8b5"
-                        font.pixelSize: 13
+                        color: theme.colors.red
+                        font.pixelSize: theme.px(13)
                     }
                     ToolButton {
                         text: "✕"
@@ -186,6 +189,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     visible: win.hasSamples
                     onRenameRequested: (id) => rename.start(id)
+                    onRemoveRequested: (index) => removeSample.ask(index)
                 }
 
                 ToolStrip {
@@ -207,6 +211,8 @@ ApplicationWindow {
                         visible: win.hasSamples && !win.statsVisible
                         model: backend
                         accent: theme.accent
+                        surface: theme.background
+                        ink: theme.foreground
                     }
 
                     StatsTable {
@@ -218,22 +224,23 @@ ApplicationWindow {
                     EmptyState {
                         objectName: "empty"
                         anchors.centerIn: parent
-                        visible: !win.hasSamples
+                        visible: !win.hasSamples && !backend.loading
                         onAddFiles: backend.addSamples()
-                        onOpenWorkspace: backend.openWorkspace()
+                        onOpenWorkspace: win.guard(() => backend.openWorkspace())
                     }
 
                     Rectangle {
                         anchors.fill: parent
                         visible: drop.containsDrag
-                        color: "#20ffffff"
+                        color: Qt.alpha(theme.foreground, 0.12)
                         border.color: theme.accent
                         border.width: 2
                         radius: theme.radius
                         Label {
                             anchors.centerIn: parent
                             text: qsTr("Drop FCS files to add them")
-                            font.pixelSize: 18
+                            color: theme.foreground
+                            font.pixelSize: theme.px(18)
                         }
                     }
                 }
@@ -260,6 +267,51 @@ ApplicationWindow {
     }
 
     RenameDialog { id: rename; objectName: "rename" }
+    Dialog {
+        id: removeSample
+        objectName: "removeSample"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 440
+        title: qsTr("Remove this sample?")
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        header: Label {
+            text: removeSample.title
+            padding: 24
+            bottomPadding: 4
+            font.pixelSize: theme.px(17)
+            font.bold: true
+            color: theme.foreground
+            elide: Text.ElideRight
+        }
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: theme.colors.muted
+            text: qsTr("It leaves the analysis. The file stays on disk, and this cannot be undone.")
+        }
+        footer: DialogButtonBox {
+            background: Item {}
+            ThemeButton { text: qsTr("Cancel"); flat: true; onClicked: removeSample.close() }
+            ThemeButton {
+                text: qsTr("Remove")
+                highlighted: true
+                onClicked: { removeSample.close(); backend.removeSample(removeSample.index) }
+            }
+        }
+        property int index: -1
+        function ask(sample) {
+            index = sample
+            if (sample >= 0)
+                open()
+        }
+        onRejected: close()
+    }
     CompensationDialog { id: compensation; objectName: "compensation" }
     ShortcutOverlay { id: help; objectName: "help" }
 }

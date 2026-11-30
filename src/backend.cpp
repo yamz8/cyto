@@ -1,10 +1,12 @@
 #include "backend.h"
 
+#include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QLocale>
 #include <QSaveFile>
+#include <QtConcurrent>
 
 #include "filepicker.h"
 
@@ -82,9 +84,10 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QObject(parent), m_picke
     connect(m_picker, &FilePicker::workspaceSelected, this, [this](const QUrl &url) { loadWorkspace(url.toLocalFile()); });
     connect(m_picker, &FilePicker::saveSelected, this, [this](const QUrl &url) { writeWorkspace(url.toLocalFile()); });
     connect(m_picker, &FilePicker::exportSelected, this, [this](const QUrl &url) { writeStats(url.toLocalFile()); });
-    connect(m_picker, &FilePicker::failed, this, &Backend::setProblem);
+    connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { setProblem(message); });
     connect(m_picker, &FilePicker::cancelled, this, &Backend::pickerCancelled);
     m_stats.refresh();
+    noteSaved();
 }
 
 QVariantList Backend::samples() const {
@@ -102,6 +105,7 @@ void Backend::setCurrentSample(int index) {
     if (index == m_currentSample)
         return;
     m_currentSample = index;
+    touch();
     emit currentSampleChanged();
     emit populationsChanged();
     emit problemChanged();
@@ -150,6 +154,7 @@ void Backend::setCurrentPopulation(int id) {
             m_view = view;
     }
     m_selectedGate = 0;
+    touch();
     emit currentPopulationChanged();
     emit selectedGateChanged();
     emit viewChanged();
@@ -180,6 +185,7 @@ void Backend::setXChannel(const QString &channel) {
         return;
     m_view.x = channel;
     rememberView();
+    touch();
     emit viewChanged();
     emit plotChanged();
 }
@@ -189,6 +195,7 @@ void Backend::setYChannel(const QString &channel) {
         return;
     m_view.y = channel;
     rememberView();
+    touch();
     emit viewChanged();
     emit plotChanged();
 }
@@ -210,6 +217,7 @@ void Backend::swapAxes() {
         return;
     std::swap(m_view.x, m_view.y);
     rememberView();
+    touch();
     emit viewChanged();
     emit plotChanged();
 }
@@ -217,19 +225,22 @@ void Backend::swapAxes() {
 void Backend::setXScale(int scale) {
     if (m_view.x.isEmpty() || scale < 0 || scale > 2 || scale == xScale())
         return;
+    remember();
     m_analysis.scales.insert(m_view.x, Scale(scale));
-    // Scales are saved in the workspace, so changing one is a change to save.
-    setDirty(true);
+    touch();
     emit viewChanged();
+    emit historyChanged();
     emit plotChanged();
 }
 
 void Backend::setYScale(int scale) {
     if (m_view.y.isEmpty() || scale < 0 || scale > 2 || scale == yScale())
         return;
+    remember();
     m_analysis.scales.insert(m_view.y, Scale(scale));
-    setDirty(true);
+    touch();
     emit viewChanged();
+    emit historyChanged();
     emit plotChanged();
 }
 
@@ -242,6 +253,7 @@ void Backend::setHistogram(bool histogram) {
     m_view.histogram = histogram;
     rememberView();
     m_selectedGate = 0;
+    touch();
     emit selectedGateChanged();
     emit viewChanged();
     emit plotChanged();
@@ -318,26 +330,71 @@ void Backend::createCompensation() {
     gatesEdited();
 }
 
-QString Backend::problem() {
-    if (!m_problem.isEmpty())
-        return m_problem;
-    return m_currentSample >= 0 ? m_analysis.compensationProblem(m_currentSample) : QString();
+QString Backend::translated(const QString &source, const QStringList &args) const {
+    QString text = source.isEmpty() ? QString() : tr(source.toUtf8().constData());
+    for (const QString &arg : args)
+        text = text.arg(arg);
+    return text;
 }
+
+QString Backend::liveProblem() {
+    QStringList lines;
+    if (m_currentSample >= 0 && m_currentSample < m_analysis.samples.size()) {
+        const FcsSample &sample = *m_analysis.samples[m_currentSample];
+        lines << sample.warnings;
+        const QString compensation = m_analysis.compensationProblem(m_currentSample);
+        if (!compensation.isEmpty())
+            lines << compensation;
+        if (m_analysis.spilloverDiffers(m_currentSample))
+            lines << tr("%1 has a different spillover matrix than the one applied to every sample.").arg(sample.name);
+    }
+    lines << m_analysis.duplicateNames();
+    lines.removeAll(QString());
+    return lines.join('\n');
+}
+
+QString Backend::problem() {
+    if (!m_problemSource.isEmpty())
+        return translated(m_problemSource, m_problemArgs);
+    const QString live = liveProblem();
+    return live == m_dismissedLive ? QString() : live;
+}
+
+QString Backend::notice() const { return translated(m_noticeSource, m_noticeArgs); }
 
 QString Backend::fileName() const { return m_path.isEmpty() ? tr("Untitled") : QFileInfo(m_path).fileName(); }
 
-void Backend::setProblem(const QString &problem) {
-    m_problem = problem;
+void Backend::setProblem(const QString &source, const QStringList &args) {
+    m_problemSource = source;
+    m_problemArgs = args;
     emit problemChanged();
 }
 
-void Backend::setNotice(const QString &notice) {
-    m_notice = notice;
+void Backend::setNotice(const QString &source, const QStringList &args) {
+    m_noticeSource = source;
+    m_noticeArgs = args;
     emit noticeChanged();
 }
 
-void Backend::dismissProblem() { setProblem({}); }
+void Backend::dismissProblem() {
+    if (!m_problemSource.isEmpty()) {
+        setProblem({});
+        return;
+    }
+    // Remember the live text, not a flag, so a different sample's warning still shows.
+    m_dismissedLive = liveProblem();
+    emit problemChanged();
+}
 void Backend::dismissNotice() { setNotice({}); }
+
+void Backend::retranslate() {
+    m_stats.refresh();
+    emit fileChanged();
+    emit problemChanged();
+    emit noticeChanged();
+    emit populationsChanged();
+    emit plotChanged();
+}
 
 void Backend::setDirty(bool dirty) {
     if (dirty == m_dirty)
@@ -354,18 +411,67 @@ QString Backend::suggestedDirectory() const {
     return QDir::homePath();
 }
 
-void Backend::addSample(const QString &path, QStringList *problems) {
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    for (const auto &sample : m_analysis.samples)
-        if (sample->path == absolute)
+void Backend::addSample(const FcsSample &sample, QStringList *warnings) {
+    for (const auto &have : m_analysis.samples)
+        if (have->path == sample.path)
             return;
-    QString error;
-    auto sample = Fcs::read(absolute, &error);
-    if (!sample) {
-        *problems << tr("%1: %2").arg(QFileInfo(path).fileName(), error);
-        return;
+    if (warnings)
+        for (const QString &warning : sample.warnings)
+            *warnings << tr("%1: %2").arg(QFileInfo(sample.path).fileName(), warning);
+    m_analysis.addSample(std::make_shared<const FcsSample>(sample));
+}
+
+QList<Backend::ReadResult> Backend::readFiles(const QStringList &paths) {
+    QList<ReadResult> results;
+    for (const QString &path : paths) {
+        ReadResult result;
+        result.path = path;
+        QString error;
+        auto sample = Fcs::read(path, &error);
+        if (!sample)
+            result.error = error;
+        else
+            result.sample = std::move(*sample);
+        results << result;
     }
-    m_analysis.addSample(std::make_shared<const FcsSample>(std::move(*sample)));
+    return results;
+}
+
+void Backend::beginLoad() {
+    if (m_loading++ == 0)
+        emit loadingChanged();
+}
+
+void Backend::endLoad() {
+    if (m_loading > 0 && --m_loading == 0)
+        emit loadingChanged();
+}
+
+void Backend::finishOpen(const QList<ReadResult> &results, const QStringList &earlierProblems) {
+    QStringList problems = earlierProblems;
+    const qsizetype before = m_analysis.samples.size();
+    const Spillover compensation = m_analysis.compensation;
+    for (const ReadResult &result : results) {
+        if (!result.sample)
+            problems << tr("%1: %2").arg(QFileInfo(result.path).fileName(), result.error);
+        else
+            addSample(*result.sample, nullptr);
+    }
+    // File warnings stay on the sample and show through liveProblem(), so
+    // dismissing them does not bring the same text straight back.
+    if (!problems.isEmpty())
+        setProblem("Some files couldn't be opened:\n%1", {problems.join('\n')});
+    else
+        setProblem({});
+    if (m_analysis.samples.size() == before)
+        return;
+    if (m_currentSample < 0)
+        m_currentSample = 0;
+    if (!(compensation == m_analysis.compensation))
+        m_analysis.compensationChanged();
+    pickDefaultAxes();
+    touch();
+    everythingChanged();
 }
 
 void Backend::openUrls(const QList<QUrl> &urls) {
@@ -377,32 +483,40 @@ void Backend::openUrls(const QList<QUrl> &urls) {
 
 void Backend::openPaths(const QStringList &paths) {
     QStringList samples;
+    QStringList problems;
     for (const QString &path : paths) {
         if (path.endsWith(".cyto", Qt::CaseInsensitive)) {
+            // A workspace that won't open must not throw away the FCS files
+            // dropped beside it.
             if (!loadWorkspace(path))
-                return;
+                problems << translated(m_problemSource, m_problemArgs);
         } else {
             samples << path;
         }
     }
-    if (samples.isEmpty())
+    if (samples.isEmpty()) {
+        if (!problems.isEmpty())
+            setProblem("%1", {problems.join('\n')});
         return;
-    QStringList problems;
-    const qsizetype before = m_analysis.samples.size();
-    const Spillover compensation = m_analysis.compensation;
-    for (const QString &path : samples)
-        addSample(path, &problems);
-    if (!problems.isEmpty())
-        setProblem(tr("Some files couldn't be opened:\n%1").arg(problems.join('\n')));
-    if (m_analysis.samples.size() == before)
+    }
+    if (!m_asyncLoads) {
+        finishOpen(readFiles(samples), problems);
         return;
-    if (m_currentSample < 0)
-        m_currentSample = 0;
-    if (!(compensation == m_analysis.compensation))
-        m_analysis.compensationChanged();
-    pickDefaultAxes();
-    setDirty(true);
-    everythingChanged();
+    }
+    const int generation = ++m_loadGeneration;
+    beginLoad();
+    setNotice("Opening %1…", {QString::number(samples.size())});
+    auto life = std::make_shared<QEventLoopLocker>();
+    m_loads.append(life);
+    auto future = QtConcurrent::run([samples] { return readFiles(samples); });
+    future.then(this, [this, life, generation, problems](QList<ReadResult> results) {
+        m_loads.removeOne(life);
+        endLoad();
+        setNotice({});
+        if (generation != m_loadGeneration)
+            return;
+        finishOpen(results, problems);
+    });
 }
 
 void Backend::pickDefaultAxes() {
@@ -454,7 +568,9 @@ void Backend::removeSample(int index) {
         --m_currentSample;
     if (m_currentSample >= m_analysis.samples.size())
         m_currentSample = int(m_analysis.samples.size()) - 1;
-    setDirty(true);
+    // The plot may still be on a channel only the removed file had.
+    pickDefaultAxes();
+    touch();
     everythingChanged();
 }
 
@@ -464,8 +580,8 @@ void Backend::stepSample(int delta) {
         setCurrentSample(((m_currentSample + delta) % n + n) % n);
 }
 
-void Backend::addSamples() { m_picker->openSamples(); }
-void Backend::openWorkspace() { m_picker->openWorkspace(); }
+void Backend::addSamples() { m_picker->openSamples(suggestedDirectory()); }
+void Backend::openWorkspace() { m_picker->openWorkspace(suggestedDirectory()); }
 
 void Backend::saveWorkspace() {
     if (m_path.isEmpty())
@@ -481,7 +597,7 @@ void Backend::saveWorkspaceAs() {
 
 void Backend::exportStats() {
     if (m_analysis.samples.isEmpty()) {
-        setProblem(tr("Add FCS files before exporting statistics."));
+        setProblem("Add FCS files before exporting statistics.");
         return;
     }
     const QString base = m_path.isEmpty() ? QStringLiteral("cyto") : QFileInfo(m_path).completeBaseName();
@@ -489,7 +605,7 @@ void Backend::exportStats() {
 }
 
 bool Backend::writeWorkspace(const QString &chosen) {
-    const QString path = QFileInfo(chosen).suffix().isEmpty() ? chosen + ".cyto" : chosen;
+    const QString path = withSuffix(chosen, QStringLiteral(".cyto"));
     rememberView();
     QJsonObject root = m_analysis.toJson(QFileInfo(path).absoluteDir());
     QJsonObject views;
@@ -499,44 +615,48 @@ bool Backend::writeWorkspace(const QString &chosen) {
                          QJsonObject{{"x", it->x}, {"y", it->y}, {"histogram", it->histogram}});
     root.insert("views", views);
     root.insert("population", m_currentPopulation);
+    root.insert("sample", m_currentSample);
 
     // Written beside the target and renamed over it, so a failure never
-    // leaves half a workspace behind.
+    // leaves half a workspace behind. No direct-write fallback: a directory
+    // that can't hold a temp file fails the save instead of truncating it.
     QSaveFile file(path);
+    file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(root).toJson()) < 0 || !file.commit()) {
-        setProblem(tr("Couldn't save %1: %2").arg(QFileInfo(path).fileName(), file.errorString()));
+        setProblem("Couldn't save %1: %2", {QFileInfo(path).fileName(), file.errorString()});
         return false;
     }
     m_path = QFileInfo(path).absoluteFilePath();
-    setDirty(false);
-    setNotice(tr("Saved %1").arg(QFileInfo(path).fileName()));
+    noteSaved();
+    setNotice("Saved %1", {QFileInfo(path).fileName()});
     emit fileChanged();
     emit saved();
     return true;
 }
 
 bool Backend::writeStats(const QString &chosen) {
-    const QString path = QFileInfo(chosen).suffix().isEmpty() ? chosen + ".csv" : chosen;
+    const QString path = withSuffix(chosen, QStringLiteral(".csv"));
     QSaveFile file(path);
+    file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(m_analysis.statsCsv()) < 0 || !file.commit()) {
-        setProblem(tr("Couldn't export %1: %2").arg(QFileInfo(path).fileName(), file.errorString()));
+        setProblem("Couldn't export %1: %2", {QFileInfo(path).fileName(), file.errorString()});
         return false;
     }
-    setNotice(tr("Exported %1").arg(QFileInfo(path).fileName()));
+    setNotice("Exported %1", {QFileInfo(path).fileName()});
     return true;
 }
 
 bool Backend::loadWorkspace(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        setProblem(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), file.errorString()));
+        setProblem("Couldn't open %1: %2", {QFileInfo(path).fileName(), file.errorString()});
         return false;
     }
     const QByteArray bytes = file.readAll();
     QStringList problems;
     auto analysis = Analysis::fromJson(bytes, QFileInfo(path).absoluteDir(), &problems);
     if (!analysis) {
-        setProblem(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), problems.join('\n')));
+        setProblem("Couldn't open %1: %2", {QFileInfo(path).fileName(), problems.join('\n')});
         return false;
     }
     m_analysis = std::move(*analysis);
@@ -550,20 +670,76 @@ bool Backend::loadWorkspace(const QString &path) {
         const QJsonObject view = it.value().toObject();
         m_views.insert(it.key().toInt(), {view.value("x").toString(), view.value("y").toString(), view.value("histogram").toBool()});
     }
-    m_currentSample = m_analysis.samples.isEmpty() ? -1 : 0;
+    m_dismissedLive.clear();
+    if (m_analysis.samples.isEmpty())
+        m_currentSample = -1;
+    else if (root.contains("sample"))
+        m_currentSample = qBound(0, root.value("sample").toInt(), int(m_analysis.samples.size()) - 1);
+    else
+        m_currentSample = 0;
     m_currentPopulation = m_analysis.gate(root.value("population").toInt()) ? root.value("population").toInt() : 0;
     m_selectedGate = 0;
     m_view = m_views.value(m_currentPopulation, m_views.value(0));
     pickDefaultAxes();
-    m_problem = problems.isEmpty() ? QString() : tr("Some samples couldn't be opened:\n%1").arg(problems.join('\n'));
-    m_dirty = false;
-    emit dirtyChanged();
+    if (problems.isEmpty())
+        setProblem({});
+    else
+        setProblem("Some samples couldn't be opened:\n%1", {problems.join('\n')});
+    noteSaved();
     everythingChanged();
     return true;
 }
 
 Backend::Snapshot Backend::snapshot() const {
-    return {m_analysis.gates, m_analysis.compensation, m_analysis.compensate, m_currentPopulation, m_selectedGate};
+    return {m_analysis.gates, m_analysis.compensation, m_analysis.compensate, m_analysis.scales, m_currentPopulation,
+            m_selectedGate};
+}
+
+QJsonObject Backend::content() const {
+    QJsonArray sampleList, gateList, rows;
+    for (const auto &sample : m_analysis.samples)
+        sampleList.append(sample->path);
+    for (const Gate &gate : m_analysis.gates)
+        gateList.append(gate.toJson());
+    const int n = m_analysis.compensation.channels.size();
+    for (int row = 0; row < n; ++row) {
+        QJsonArray values;
+        for (int column = 0; column < n; ++column)
+            values.append(m_analysis.compensation.at(row, column));
+        rows.append(values);
+    }
+    QJsonObject scales;
+    for (auto it = m_analysis.scales.cbegin(); it != m_analysis.scales.cend(); ++it)
+        scales.insert(it.key(), Scales::id(it.value()));
+    QJsonObject views;
+    for (auto it = m_views.cbegin(); it != m_views.cend(); ++it)
+        if (it.key() == 0 || m_analysis.gate(it.key()))
+            views.insert(QString::number(it.key()),
+                         QJsonObject{{"x", it->x}, {"y", it->y}, {"histogram", it->histogram}});
+    return {{"samples", sampleList},
+            {"gates", gateList},
+            {"compensation", QJsonObject{{"enabled", m_analysis.compensate},
+                                         {"channels", QJsonArray::fromStringList(m_analysis.compensation.channels)},
+                                         {"matrix", rows}}},
+            {"scales", scales},
+            {"views", views},
+            {"population", m_currentPopulation},
+            {"sample", m_currentSample}};
+}
+
+void Backend::noteSaved() {
+    rememberView();
+    m_saved = content();
+    setDirty(false);
+}
+
+void Backend::touch() {
+    rememberView();
+    setDirty(content() != m_saved);
+}
+
+QString Backend::withSuffix(const QString &path, const QString &suffix) {
+    return path.endsWith(suffix, Qt::CaseInsensitive) ? path : path + suffix;
 }
 
 void Backend::remember() {
@@ -575,9 +751,11 @@ void Backend::remember() {
 
 void Backend::restore(const Snapshot &state) {
     const bool compensationDiffers = !(state.compensation == m_analysis.compensation) || state.compensate != m_analysis.compensate;
+    const bool scalesDiffer = state.scales != m_analysis.scales;
     m_analysis.gates = state.gates;
     m_analysis.compensation = state.compensation;
     m_analysis.compensate = state.compensate;
+    m_analysis.scales = state.scales;
     if (compensationDiffers) {
         m_analysis.compensationChanged();
         emit compensationChanged();
@@ -590,6 +768,8 @@ void Backend::restore(const Snapshot &state) {
             m_view = m_views.value(population);
         pickDefaultAxes();
         emit currentPopulationChanged();
+        emit viewChanged();
+    } else if (scalesDiffer) {
         emit viewChanged();
     }
     m_selectedGate = m_analysis.gate(state.selected) ? state.selected : 0;
@@ -614,7 +794,7 @@ void Backend::redo() {
 void Backend::gatesEdited() {
     m_analysis.gatesChanged();
     m_stats.refresh();
-    setDirty(true);
+    touch();
     emit populationsChanged();
     emit problemChanged();
     emit historyChanged();
@@ -686,6 +866,10 @@ bool Backend::renameGate(int id, const QString &name) {
         return false;
     if (cleaned == m_analysis.gates[index].name)
         return true;
+    if (m_analysis.nameTaken(cleaned, id)) {
+        setProblem("A name is already used by another population.");
+        return false;
+    }
     remember();
     m_analysis.gates[index].name = cleaned;
     gatesEdited();

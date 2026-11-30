@@ -131,7 +131,8 @@ std::optional<Gate> Gate::fromJson(const QJsonObject &object, QString *error) {
     for (const QJsonValue &value : object.value("points").toArray()) {
         if (gate.isOneDimensional() && value.isDouble())
             gate.points << QPointF(value.toDouble(), 0);
-        else if (value.isArray() && value.toArray().size() == 2)
+        else if (value.isArray() && value.toArray().size() == 2 && value.toArray()[0].isDouble()
+                 && value.toArray()[1].isDouble())
             gate.points << QPointF(value.toArray()[0].toDouble(), value.toArray()[1].toDouble());
         else
             return refuse("points must be [x, y] pairs (numbers for a range)");

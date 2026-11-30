@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 dbus
+QT += core gui qml quick quickcontrols2 dbus network concurrent
 
 CONFIG += c++20 release
 TARGET = cyto

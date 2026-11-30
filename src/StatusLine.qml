@@ -10,7 +10,7 @@ Rectangle {
     property int tool
 
     implicitHeight: 30
-    color: "#141417"
+    color: theme.background
 
     readonly property var current: {
         const list = backend.populations
@@ -38,7 +38,7 @@ Rectangle {
     Rectangle {
         width: parent.width
         height: 1
-        color: "#24242b"
+        color: theme.colors.selection
     }
 
     RowLayout {
@@ -53,38 +53,38 @@ Rectangle {
                   ? qsTr("Sample %1 of %2").arg((backend.currentSample + 1).toLocaleString(Qt.locale(), 'f', 0))
                                          .arg(backend.samples.length.toLocaleString(Qt.locale(), 'f', 0))
                   : ""
-            color: "#9a9aa4"
-            font.pixelSize: 12
+            color: theme.colors.muted
+            font.pixelSize: theme.px(12)
         }
         Label {
             visible: root.current !== null && backend.samples.length > 0
             text: root.current ? qsTr("%1: %Ln events", "", root.current.count).arg(root.current.name) : ""
-            color: "#d6d6dc"
-            font.pixelSize: 12
+            color: theme.foreground
+            font.pixelSize: theme.px(12)
         }
         Label {
             visible: backend.compensate
             text: qsTr("Compensated")
             color: theme.accent
-            font.pixelSize: 12
+            font.pixelSize: theme.px(12)
         }
         Label {
             Layout.fillWidth: true
             text: backend.notice !== "" ? backend.notice : root.hint
-            color: backend.notice !== "" ? theme.accent : "#7a7a84"
+            color: backend.notice !== "" ? theme.accent : theme.colors.muted
             elide: Text.ElideRight
-            font.pixelSize: 12
+            font.pixelSize: theme.px(12)
         }
         Label {
             text: root.pointer
-            color: "#9a9aa4"
-            font.pixelSize: 12
+            color: theme.colors.muted
+            font.pixelSize: theme.px(12)
             font.family: "monospace"
         }
         Label {
             text: qsTr("? shortcuts")
-            color: "#55555e"
-            font.pixelSize: 12
+            color: theme.colors.muted
+            font.pixelSize: theme.px(12)
         }
     }
 }

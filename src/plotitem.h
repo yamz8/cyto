@@ -18,6 +18,8 @@ class PlotItem : public QQuickPaintedItem {
     // histogram every drawing tool draws a range.
     Q_PROPERTY(int tool READ tool WRITE setTool NOTIFY toolChanged)
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(QColor surface READ surface WRITE setSurface NOTIFY surfaceChanged)
+    Q_PROPERTY(QColor ink READ ink WRITE setInk NOTIFY inkChanged)
     Q_PROPERTY(bool drawing READ drawing NOTIFY drawingChanged)
     // The values under the pointer, for the status line.
     Q_PROPERTY(QString pointer READ pointer NOTIFY pointerChanged)
@@ -33,6 +35,10 @@ public:
     void setTool(int tool);
     QColor accent() const { return m_accent; }
     void setAccent(const QColor &accent);
+    QColor surface() const { return m_surface; }
+    void setSurface(const QColor &color);
+    QColor ink() const { return m_ink; }
+    void setInk(const QColor &color);
     bool drawing() const { return !m_polygon.isEmpty() || m_drag == Drag::Creating; }
     QString pointer() const { return m_pointer; }
 
@@ -53,11 +59,14 @@ signals:
     void backendChanged();
     void toolChanged();
     void accentChanged();
+    void surfaceChanged();
+    void inkChanged();
     void drawingChanged();
     void pointerChanged();
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
@@ -80,8 +89,12 @@ private:
     };
 
     void stale();
+    void updateScale();
+    QColor mix(double amount) const;
     void rebuild();
     void renderDensity(const std::vector<float> &values, const std::vector<char> &members, int stride, int xi, int yi);
+    // A large file is drawn off the GUI thread so changing axes doesn't freeze the window.
+    void renderDensityLater(const std::vector<float> &values, const std::vector<char> &members, int stride, int xi, int yi);
     void renderHistogram(const std::vector<float> &values, const std::vector<char> &members, int stride, int xi);
     QVector<QPointF> viewPoints(const Gate &gate) const;
     QVector<QPointF> handles(Gate::Type type, const QVector<QPointF> &points) const;
@@ -96,6 +109,9 @@ private:
     QPointer<Backend> m_backend;
     int m_tool = Select;
     QColor m_accent = QColor("#FFD60A");
+    QColor m_surface = QColor("#121215");
+    QColor m_ink = QColor("#e6e6e9");
+    int m_renderGeneration = 0;
     QString m_pointer;
     bool m_stale = false;
 

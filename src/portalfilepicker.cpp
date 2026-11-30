@@ -110,23 +110,25 @@ PortalFilePicker::PortalFilePicker(QObject *parent) : FilePicker(parent) {
     registerPortalFilterTypes();
 }
 
-void PortalFilePicker::openSamples() {
+void PortalFilePicker::openSamples(const QString &directory) {
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Add"));
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("multiple"), true);
-    options.insert(QStringLiteral("current_folder"), portalPathBytes(openFolder()));
+    const QString folder = QFileInfo(directory).isDir() ? directory : openFolder();
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(folder));
     options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{fcsFilter(), allFiles()}));
     options.insert(QStringLiteral("current_filter"), QVariant::fromValue(fcsFilter()));
     requestFile(QStringLiteral("OpenFile"), tr("Add FCS Files"), options, Action::Samples);
 }
 
-void PortalFilePicker::openWorkspace() {
+void PortalFilePicker::openWorkspace(const QString &directory) {
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Open"));
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("multiple"), false);
-    options.insert(QStringLiteral("current_folder"), portalPathBytes(openFolder()));
+    const QString folder = QFileInfo(directory).isDir() ? directory : openFolder();
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(folder));
     options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{workspaceFilter(), allFiles()}));
     options.insert(QStringLiteral("current_filter"), QVariant::fromValue(workspaceFilter()));
     requestFile(QStringLiteral("OpenFile"), tr("Open Workspace"), options, Action::Workspace);

@@ -58,15 +58,22 @@ public:
     QVector<int> descendants(int population) const;
     int depth(int population) const;
     QString name(int population) const;
-    // "Lymphocytes/CD4+", unique for a population even when names repeat.
+    // "Lymphocytes/CD4+". Unique when population names are; a repeated name
+    // makes two paths the same, which check reports.
     QString path(int population) const;
     int nextGateId() const;
     QString uniqueName(const QString &base) const;
+    bool nameTaken(const QString &name, int exceptId = 0) const;
 
     // Values after compensation when it is on.
     const std::vector<float> &values(int sample);
-    // Why a sample can't be compensated, or empty.
+    // Why a sample can't be compensated, or empty. Translated when read.
     QString compensationProblem(int sample);
+    // Samples whose own spillover matrix is not the one being applied.
+    QStringList spilloverWarnings() const;
+    bool spilloverDiffers(int sample) const;
+    // Names used by more than one population, so their paths collide.
+    QStringList duplicateNames() const;
     const std::vector<char> &members(int sample, int population);
     PopulationStats stats(int sample, int population);
     double median(int sample, int population, const QString &channel);
@@ -92,7 +99,8 @@ private:
     struct Cache {
         bool ready = false;
         std::vector<float> values;
-        QString problem;
+        QStringList missing;
+        bool singular = false;
         // References into these stay valid as entries are added.
         std::unordered_map<int, std::vector<char>> members;
     };

@@ -17,8 +17,8 @@ Dialog {
     readonly property int n: backend.compensationChannels.length
 
     background: Rectangle {
-        color: "#1b1b20"
-        border.color: "#2c2c34"
+        color: theme.background
+        border.color: theme.colors.selection
         radius: theme.radius
     }
     Overlay.modal: Rectangle { color: "#a0000000" }
@@ -26,11 +26,15 @@ Dialog {
         text: root.title
         padding: 24
         bottomPadding: 4
-        font.pixelSize: 17
+        font.pixelSize: theme.px(17)
+        color: theme.foreground
         font.bold: true
     }
 
-    function format(value) { return Number(value).toLocaleString(Qt.locale(), 'f', 4) }
+    function format(value) {
+        const language = translator.language
+        return Number(value).toLocaleString(Qt.locale(), 'f', 4)
+    }
 
     contentItem: ColumnLayout {
         spacing: 14
@@ -38,8 +42,8 @@ Dialog {
         Label {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            color: "#b4b4bc"
-            font.pixelSize: 13
+            color: theme.colors.muted
+            font.pixelSize: theme.px(13)
             text: root.n > 0
                   ? qsTr("Row: the dye's own channel. Column: where it spills. 0.1200 means 12 % of the dye shows up in that column's detector. Changes apply to every sample, and Ctrl + Z undoes them.")
                   : qsTr("None of the files carries a spillover matrix. Start from an identity matrix over the fluorescence channels and enter the spillover from your single-stain controls.")
@@ -53,13 +57,13 @@ Dialog {
                 onToggled: backend.compensate = checked
             }
             Item { Layout.fillWidth: true }
-            Button {
+            ThemeButton {
                 visible: root.n === 0
                 text: qsTr("Start a matrix")
                 highlighted: true
                 onClicked: backend.createCompensation()
             }
-            Button {
+            ThemeButton {
                 visible: backend.canResetCompensation
                 text: qsTr("Use the file's matrix")
                 flat: true
@@ -96,7 +100,7 @@ Dialog {
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignHCenter
                         color: theme.accent
-                        font.pixelSize: 12
+                        font.pixelSize: theme.px(12)
                         font.bold: true
                     }
                 }
@@ -116,7 +120,7 @@ Dialog {
                                 text: backend.compensationChannels[cell.row]
                                 elide: Text.ElideRight
                                 color: theme.accent
-                                font.pixelSize: 12
+                                font.pixelSize: theme.px(12)
                                 font.bold: true
                             }
                         }
@@ -125,10 +129,10 @@ Dialog {
                             TextField {
                                 Material.roundedScale: theme.radius
                                 horizontalAlignment: Text.AlignRight
-                                font.pixelSize: 13
+                                font.pixelSize: theme.px(13)
+                                color: cell.row === cell.column ? theme.colors.muted : theme.foreground
                                 selectByMouse: true
                                 text: root.format(backend.compensationMatrix[cell.row * root.n + cell.column])
-                                color: cell.row === cell.column ? "#8a8a94" : "#e4e4ea"
                                 validator: DoubleValidator { locale: Qt.locale().name }
                                 onEditingFinished: {
                                     // Leaving a cell untouched keeps the full value; the
@@ -149,7 +153,7 @@ Dialog {
 
     footer: DialogButtonBox {
         background: Item {}
-        Button {
+        ThemeButton {
             text: qsTr("Done")
             highlighted: true
             onClicked: root.close()

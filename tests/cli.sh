@@ -34,6 +34,7 @@ check "info" "$CYTO" info "$DIR/a.fcs" --json
 has "info counts the events" '"events": 300'
 has "info lists the stain" '"label": "CD4"'
 has "info finds the spillover" '"FL2-A"'
+has "info includes the spillover matrix" '"matrix"'
 refuses "info refuses a missing file" "$CYTO" info "$DIR/missing.fcs"
 printf 'not an fcs file, but long enough to have a header of sorts......' >"$DIR/bad.fcs"
 refuses "info refuses a non-FCS file" "$CYTO" info "$DIR/bad.fcs"

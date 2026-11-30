@@ -25,8 +25,8 @@ Dialog {
     }
 
     background: Rectangle {
-        color: "#1b1b20"
-        border.color: "#2c2c34"
+        color: theme.background
+        border.color: theme.colors.selection
         radius: theme.radius
     }
     Overlay.modal: Rectangle { color: "#a0000000" }
@@ -34,7 +34,8 @@ Dialog {
         text: root.title
         padding: 24
         bottomPadding: 4
-        font.pixelSize: 17
+        font.pixelSize: theme.px(17)
+        color: theme.foreground
         font.bold: true
     }
 
@@ -43,6 +44,7 @@ Dialog {
         width: parent.width
         placeholderText: qsTr("Name, such as Lymphocytes or CD4+")
         Material.roundedScale: theme.radius
+        color: theme.foreground
         selectByMouse: true
         Keys.onReturnPressed: root.accept()
         Keys.onEnterPressed: root.accept()
@@ -51,12 +53,12 @@ Dialog {
 
     footer: DialogButtonBox {
         background: Item {}
-        Button {
+        ThemeButton {
             text: qsTr("Cancel")
             flat: true
             onClicked: root.close()
         }
-        Button {
+        ThemeButton {
             text: qsTr("Rename")
             highlighted: true
             enabled: field.text.trim() !== ""

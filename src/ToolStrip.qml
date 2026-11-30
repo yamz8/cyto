@@ -11,13 +11,13 @@ Rectangle {
     signal pickTool(int tool)
 
     implicitWidth: 48
-    color: "#121215"
+    color: theme.background
 
     Rectangle {
         anchors.right: parent.right
         width: 1
         height: parent.height
-        color: "#24242b"
+        color: theme.colors.selection
     }
 
     ColumnLayout {
@@ -42,7 +42,7 @@ Rectangle {
             }
         }
 
-        Rectangle { Layout.preferredWidth: 26; Layout.preferredHeight: 1; Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 6; Layout.bottomMargin: 6; color: "#2c2c34" }
+        Rectangle { Layout.preferredWidth: 26; Layout.preferredHeight: 1; Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 6; Layout.bottomMargin: 6; color: theme.colors.selection }
 
         IconButton {
             kind: "dots"

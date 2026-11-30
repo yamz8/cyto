@@ -49,7 +49,7 @@ the whole experiment. Cyto only ever reads your FCS files.
 | `Ctrl + Shift + O` | Open a workspace |
 | `Ctrl + S` / `Ctrl + Shift + S` | Save the workspace / save as |
 | `Ctrl + E` | Export the statistics as CSV |
-| `Shift + Delete` | Remove the current sample from the analysis |
+| `Shift + Delete` | Remove the current sample from the analysis (asks first) |
 | `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo |
 | `Esc` | Cancel drawing, or deselect |
 | `?` | Show every shortcut |
@@ -62,7 +62,7 @@ Every command but `open` runs without a display, for scripts and coding agents.
 ```sh
 cyto open donor-*.fcs              # the window, with these samples
 cyto open analysis.cyto            # or a saved workspace
-cyto info donor-01.fcs --json      # channels, stains, value ranges, spillover
+cyto info donor-01.fcs --json      # channels, stains, value ranges, spillover matrix
 cyto check analysis.cyto --json    # every problem with a workspace
 cyto stats analysis.cyto -o stats.csv           # apply the gates, write CSV
 cyto stats analysis.cyto batch-2/*.fcs --json   # same gates, other samples

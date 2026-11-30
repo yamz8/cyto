@@ -46,6 +46,44 @@ QHash<QString, QString> parseText(const QByteArray &text) {
 
 qint64 headerOffset(const QByteArray &bytes, int at) { return bytes.mid(at, 8).trimmed().toLongLong(); }
 
+// $BYTEORD lists, for each stored byte, which significance it has (1 is the
+// least significant). "1,2,3,4" is little-endian, "4,3,2,1" big-endian, and
+// "2,1,4,3" is the mixed order some older cytometers write.
+QVector<int> byteRanks(const QString &order) {
+    QVector<int> ranks;
+    const QString text = order.trimmed().isEmpty() ? QStringLiteral("1,2,3,4") : order.trimmed();
+    for (const QString &part : text.split(',')) {
+        bool ok = false;
+        const int rank = part.trimmed().toInt(&ok);
+        if (ok && rank > 0)
+            ranks << rank - 1;
+    }
+    return ranks;
+}
+
+quint64 unpackBytes(const uchar *in, int nbytes, const QVector<int> &ranks) {
+    auto group = [](const uchar *bytes, int count, const QVector<int> &order) {
+        quint64 value = 0;
+        for (int i = 0; i < count; ++i)
+            value |= quint64(bytes[i]) << (8 * order[i]);
+        return value;
+    };
+    if (ranks.size() == nbytes)
+        return group(in, nbytes, ranks);
+    // A 4-byte order applied to each half of a double, low half first.
+    if (nbytes > ranks.size() && ranks.size() == 4 && nbytes % 4 == 0) {
+        quint64 value = 0;
+        for (int i = 0; i < nbytes; i += 4)
+            value |= group(in + i, 4, ranks) << (8 * i);
+        return value;
+    }
+    const bool little = ranks.isEmpty() || ranks.first() == 0;
+    quint64 value = 0;
+    for (int i = 0; i < nbytes; ++i)
+        value |= quint64(in[i]) << (8 * (little ? i : nbytes - 1 - i));
+    return value;
+}
+
 QByteArray escape(QString value, char delimiter) {
     return value.replace(QChar(delimiter), QString(2, QChar(delimiter))).toUtf8();
 }
@@ -124,6 +162,16 @@ std::optional<FcsSample> Fcs::parse(const QByteArray &bytes, QString *error) {
         return std::nullopt;
     }
     sample.keywords = parseText(bytes.mid(textStart, textEnd - textStart + 1));
+    // Keywords that didn't fit in TEXT live in a supplemental segment. Fill
+    // in only what the primary segment didn't already say.
+    const qint64 supplementStart = sample.keywords.value("$BEGINSTEXT").toLongLong();
+    const qint64 supplementEnd = sample.keywords.value("$ENDSTEXT").toLongLong();
+    if (supplementStart > 0 && supplementEnd >= supplementStart && supplementEnd < bytes.size()) {
+        const auto extra = parseText(bytes.mid(supplementStart, supplementEnd - supplementStart + 1));
+        for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+            if (!sample.keywords.contains(it.key()))
+                sample.keywords.insert(it.key(), it.value());
+    }
     const auto &k = sample.keywords;
 
     const QString mode = k.value("$MODE", "L").toUpper();
@@ -184,7 +232,7 @@ std::optional<FcsSample> Fcs::parse(const QByteArray &bytes, QString *error) {
     }
     sample.events = events;
 
-    const bool little = !k.value("$BYTEORD", "1,2,3,4").trimmed().startsWith("4") && !k.value("$BYTEORD").trimmed().startsWith("2");
+    const QVector<int> ranks = byteRanks(k.value("$BYTEORD", "1,2,3,4"));
     const uchar *in = reinterpret_cast<const uchar *>(bytes.constData()) + dataStart;
     sample.data.resize(size_t(events) * parameters);
     float *out = sample.data.data();
@@ -206,23 +254,18 @@ std::optional<FcsSample> Fcs::parse(const QByteArray &bytes, QString *error) {
         for (int p = 0; p < parameters; ++p) {
             double value = 0;
             if (type == "F") {
-                const quint32 raw = little ? qFromLittleEndian<quint32>(in) : qFromBigEndian<quint32>(in);
+                const quint32 raw = quint32(unpackBytes(in, 4, ranks));
                 float f;
                 std::memcpy(&f, &raw, 4);
                 value = f;
             } else if (type == "D") {
-                const quint64 raw = little ? qFromLittleEndian<quint64>(in) : qFromBigEndian<quint64>(in);
+                const quint64 raw = unpackBytes(in, 8, ranks);
                 double d;
                 std::memcpy(&d, &raw, 8);
                 value = d;
             } else {
-                quint64 raw = 0;
-                switch (bits[p]) {
-                case 8: raw = *in; break;
-                case 16: raw = little ? qFromLittleEndian<quint16>(in) : qFromBigEndian<quint16>(in); break;
-                case 32: raw = little ? qFromLittleEndian<quint32>(in) : qFromBigEndian<quint32>(in); break;
-                default: raw = little ? qFromLittleEndian<quint64>(in) : qFromBigEndian<quint64>(in); break;
-                }
+                const int width = bits[p] / 8;
+                const quint64 raw = width == 1 ? *in : unpackBytes(in, width, ranks);
                 value = double(raw & masks[p]);
                 if (logDecades[p] > 0 && sample.ranges[p] > 0)
                     value = (logOffsets[p] > 0 ? logOffsets[p] : 1.0) * std::pow(10.0, logDecades[p] * value / sample.ranges[p]);
@@ -239,16 +282,28 @@ std::optional<FcsSample> Fcs::parse(const QByteArray &bytes, QString *error) {
             break;
         }
     }
+    for (auto it = k.cbegin(); it != k.cend(); ++it) {
+        if (it.key().contains("COMPENSAT") && it.value().contains("APPLIED", Qt::CaseInsensitive))
+            sample.alreadyCompensated = true;
+    }
+    if (k.value("$NEXTDATA").toLongLong() > 0)
+        sample.warnings << tr("This file has another dataset after the first; only the first is read.");
+    if (sample.alreadyCompensated && !sample.spillover.isEmpty())
+        sample.warnings << tr("This file says its data is already compensated, so its spillover matrix is kept but not applied.");
     sample.name = k.value("$FIL", "sample");
     return sample;
 }
 
 QByteArray Fcs::write(const FcsSample &sample) {
     const int parameters = sample.channels.size();
+    const qsizetype count = qsizetype(sample.events) * parameters;
     QByteArray data;
-    data.resize(qsizetype(sample.events) * parameters * 4);
+    data.resize(count * 4);
     uchar *out = reinterpret_cast<uchar *>(data.data());
-    for (float value : sample.data) {
+    const qsizetype available = qsizetype(sample.data.size());
+    const qsizetype values = count < available ? count : available;
+    for (qsizetype i = 0; i < values; ++i) {
+        const float value = sample.data[i];
         quint32 raw;
         std::memcpy(&raw, &value, 4);
         qToLittleEndian(raw, out);
@@ -363,8 +418,16 @@ std::vector<float> Compensation::apply(const FcsSample &sample, const Spillover 
     QVector<double> observed(n);
     for (qsizetype e = 0; e < sample.events; ++e) {
         float *row = data.data() + e * stride;
-        for (int i = 0; i < n; ++i)
+        bool measurable = true;
+        for (int i = 0; i < n; ++i) {
             observed[i] = row[index[i]];
+            // A missing measurement must not spread into every other channel.
+            // Leave this event's finite channels as measured.
+            if (!std::isfinite(observed[i]))
+                measurable = false;
+        }
+        if (!measurable)
+            continue;
         for (int j = 0; j < n; ++j) {
             double value = 0;
             for (int i = 0; i < n; ++i)

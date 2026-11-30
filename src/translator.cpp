@@ -21,6 +21,11 @@ Translator::Translator(const QString &languageFile, const QString &catalogDirect
     reload();
 }
 
+QString Translator::language() const {
+    QReadLocker lock(&m_lock);
+    return m_language;
+}
+
 // One registry code on the first line; anything else, or no file, is English.
 QString Translator::readLanguage(const QString &path) {
     QFile file(path);
@@ -80,6 +85,7 @@ QLocale Translator::formatLocale(const QString &language) {
 }
 
 QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
+    QReadLocker lock(&m_lock);
     // A null string tells Qt there is no translation, so it shows the English.
     const QJsonValue value = m_strings.value(QString::fromUtf8(sourceText));
     if (value.isString())
@@ -98,10 +104,15 @@ void Translator::reload() {
         m_watcher.removePaths(paths);
 
     // omarchy-language replaces the file, which drops it from the watch, and a
-    // first pick creates it; watch its directory too and re-arm every time.
-    const QString directory = QFileInfo(m_languageFile).absolutePath();
-    if (QFileInfo::exists(directory))
-        m_watcher.addPath(directory);
+    // first pick creates it. Watch the nearest directory that exists, so
+    // creating ~/.config/omarchy while the app is open is still seen.
+    QString ancestor = QFileInfo(m_languageFile).absolutePath();
+    while (!QFileInfo::exists(ancestor) && ancestor != "/")
+        ancestor = QFileInfo(ancestor).absolutePath();
+    if (QFileInfo::exists(ancestor))
+        m_watcher.addPath(ancestor);
+    if (QFileInfo::exists(QFileInfo(ancestor).absolutePath()))
+        m_watcher.addPath(QFileInfo(ancestor).absolutePath());
     if (QFileInfo::exists(m_languageFile))
         m_watcher.addPath(m_languageFile);
 
@@ -126,6 +137,7 @@ void Translator::reload() {
                 strings.insert(it.key(), it.value());
     }
 
+    QWriteLocker lock(&m_lock);
     m_language = language;
     m_strings = strings;
     // Dates, numbers, and Qt's own day and month names follow the language

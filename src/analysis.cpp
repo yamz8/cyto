@@ -11,9 +11,13 @@ namespace {
 QString tr(const char *text) { return QCoreApplication::translate("Analysis", text); }
 
 QByteArray csvField(const QString &text) {
-    if (!text.contains(',') && !text.contains('"') && !text.contains('\n'))
+    // A leading = + - or @ is a formula when the CSV is opened in a spreadsheet.
+    const bool formula = !text.isEmpty() && QStringLiteral("=+-@").contains(text.at(0));
+    if (!formula && !text.contains(',') && !text.contains('"') && !text.contains('\n'))
         return text.toUtf8();
     QString quoted = text;
+    if (formula)
+        quoted.prepend('\'');
     quoted.replace('"', "\"\"");
     return '"' + quoted.toUtf8() + '"';
 }
@@ -25,7 +29,8 @@ QByteArray number(double value, int decimals) { return QByteArray::number(value,
 void Analysis::addSample(std::shared_ptr<const FcsSample> sample) {
     if (compensation.isEmpty() && !sample->spillover.isEmpty()) {
         compensation = sample->spillover;
-        compensate = true;
+        // An export that already applied the matrix must not be compensated again.
+        compensate = !sample->alreadyCompensated;
     }
     samples.append(std::move(sample));
     m_ranges.clear();
@@ -132,10 +137,14 @@ int Analysis::nextGateId() const {
     return id + 1;
 }
 
+bool Analysis::nameTaken(const QString &name, int exceptId) const {
+    return std::any_of(gates.begin(), gates.end(), [&](const Gate &gate) {
+        return gate.id != exceptId && gate.name == name;
+    });
+}
+
 QString Analysis::uniqueName(const QString &base) const {
-    auto taken = [&](const QString &name) {
-        return std::any_of(gates.begin(), gates.end(), [&](const Gate &g) { return g.name == name; });
-    };
+    auto taken = [&](const QString &name) { return nameTaken(name); };
     for (int n = 1;; ++n) {
         const QString name = base + QString::number(n);
         if (!taken(name))
@@ -147,17 +156,15 @@ Analysis::Cache &Analysis::cache(int sample) {
     Cache &entry = m_cache[samples[sample].get()];
     if (!entry.ready) {
         entry.ready = true;
-        entry.problem.clear();
         const FcsSample &s = *samples[sample];
+        entry.missing.clear();
+        entry.singular = false;
         if (compensate && !compensation.isEmpty()) {
             QStringList missing;
             QString error;
             entry.values = Compensation::apply(s, compensation, &missing, &error);
-            if (!missing.isEmpty())
-                entry.problem = tr("%1 lacks %2 from the compensation matrix, so it is shown uncompensated.")
-                                    .arg(s.name, missing.join(", "));
-            else if (!error.isEmpty())
-                entry.problem = error;
+            entry.missing = missing;
+            entry.singular = !error.isEmpty();
         } else {
             entry.values = s.data;
         }
@@ -167,7 +174,46 @@ Analysis::Cache &Analysis::cache(int sample) {
 
 const std::vector<float> &Analysis::values(int sample) { return cache(sample).values; }
 
-QString Analysis::compensationProblem(int sample) { return cache(sample).problem; }
+QString Analysis::compensationProblem(int sample) {
+    const Cache &entry = cache(sample);
+    if (!entry.missing.isEmpty())
+        return tr("%1 lacks %2 from the compensation matrix, so it is shown uncompensated.")
+            .arg(samples[sample]->name, entry.missing.join(", "));
+    if (entry.singular)
+        return tr("The compensation matrix can't be inverted.");
+    return {};
+}
+
+bool Analysis::spilloverDiffers(int sample) const {
+    if (compensation.isEmpty() || sample < 0 || sample >= samples.size())
+        return false;
+    const Spillover &own = samples[sample]->spillover;
+    return !own.isEmpty() && !(own == compensation);
+}
+
+QStringList Analysis::spilloverWarnings() const {
+    QStringList list;
+    for (int i = 0; i < samples.size(); ++i)
+        if (spilloverDiffers(i))
+            list << tr("%1 has a different spillover matrix than the one applied to every sample.").arg(samples[i]->name);
+    return list;
+}
+
+QStringList Analysis::duplicateNames() const {
+    QStringList seen, duplicates;
+    for (const Gate &gate : gates) {
+        if (seen.contains(gate.name)) {
+            if (!duplicates.contains(gate.name))
+                duplicates << gate.name;
+        } else {
+            seen << gate.name;
+        }
+    }
+    QStringList list;
+    for (const QString &name : duplicates)
+        list << tr("Two populations are both named %1, so their paths are not unique.").arg(name);
+    return list;
+}
 
 const std::vector<char> &Analysis::members(int sample, int population) {
     Cache &entry = cache(sample);
@@ -415,10 +461,17 @@ std::optional<Analysis> Analysis::fromJson(const QByteArray &bytes, const QDir &
     for (const QJsonValue &row : rows) {
         if (row.toArray().size() != n)
             return refuse(tr("The compensation matrix needs one value per channel in every row."));
-        for (const QJsonValue &value : row.toArray())
+        for (const QJsonValue &value : row.toArray()) {
+            // A quoted number would silently become 0. Refuse it instead.
+            if (!value.isDouble())
+                return refuse(tr("The compensation matrix needs a number in every cell."));
             analysis.compensation.matrix << value.toDouble();
+        }
     }
-    analysis.compensate = compensation.value("enabled").toBool() && n > 0;
+    const QJsonValue enabled = compensation.value("enabled");
+    if (!enabled.isUndefined() && !enabled.isNull() && !enabled.isBool())
+        return refuse(tr("compensation.enabled must be true or false."));
+    analysis.compensate = enabled.toBool() && n > 0;
 
     const QJsonObject scaleMap = root.value("scales").toObject();
     for (auto it = scaleMap.begin(); it != scaleMap.end(); ++it) {

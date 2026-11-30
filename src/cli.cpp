@@ -71,7 +71,11 @@ QStringList mismatches(Analysis &analysis) {
         const QString problem = analysis.compensationProblem(i);
         if (!problem.isEmpty())
             list << problem;
+        for (const QString &warning : sample.warnings)
+            list << sample.name + ": " + warning;
     }
+    list << analysis.spilloverWarnings();
+    list << analysis.duplicateNames();
     if (analysis.compensate && !Compensation::invert(analysis.compensation.matrix, int(analysis.compensation.channels.size())))
         list << "The compensation matrix can't be inverted.";
     list.removeDuplicates();
@@ -108,13 +112,27 @@ int info(const QStringList &arguments) {
                                     {"median", std::round(percentile(0.5) * 100) / 100},
                                     {"p99", std::round(percentile(0.99) * 100) / 100}});
     }
+    QJsonArray matrixRows;
+    if (!sample->spillover.isEmpty()) {
+        const int n = sample->spillover.channels.size();
+        for (int row = 0; row < n; ++row) {
+            QJsonArray values;
+            for (int column = 0; column < n; ++column)
+                values.append(sample->spillover.at(row, column));
+            matrixRows.append(values);
+        }
+    }
     if (command.parser.isSet("json")) {
         print(QJsonObject{{"file", sample->path},
                           {"name", sample->name},
                           {"version", sample->version},
                           {"events", sample->events},
                           {"channels", channels},
-                          {"spillover", sample->spillover.isEmpty() ? QJsonValue() : QJsonArray::fromStringList(sample->spillover.channels)}});
+                          {"spillover", sample->spillover.isEmpty()
+                                            ? QJsonValue()
+                                            : QJsonValue(QJsonObject{{"channels", QJsonArray::fromStringList(sample->spillover.channels)},
+                                                                     {"matrix", matrixRows}})},
+                          {"warnings", QJsonArray::fromStringList(sample->warnings)}});
         return 0;
     }
     print(stdout, QString("%1: %2, %3 events, %4 channels").arg(sample->name, sample->version).arg(sample->events).arg(sample->channels.size()));
@@ -124,8 +142,18 @@ int info(const QStringList &arguments) {
                           .arg(c["name"].toString(), c["label"].toString().isEmpty() ? QString() : " (" + c["label"].toString() + ")")
                           .arg(c["median"].toDouble()).arg(c["p1"].toDouble()).arg(c["p99"].toDouble()));
     }
-    if (!sample->spillover.isEmpty())
+    if (!sample->spillover.isEmpty()) {
         print(stdout, "  Spillover matrix for " + sample->spillover.channels.join(", "));
+        const int n = sample->spillover.channels.size();
+        for (int row = 0; row < n; ++row) {
+            QStringList values;
+            for (int column = 0; column < n; ++column)
+                values << QString::number(sample->spillover.at(row, column), 'g', 6);
+            print(stdout, "    " + sample->spillover.channels[row] + ": " + values.join(", "));
+        }
+    }
+    for (const QString &warning : sample->warnings)
+        print(stderr, "warning: " + warning);
     return 0;
 }
 
@@ -187,6 +215,7 @@ int stats(const QStringList &arguments) {
     if (command.parser.isSet("out")) {
         const QString out = command.parser.value("out");
         QSaveFile file(out);
+        file.setDirectWriteFallback(false);
         if (!file.open(QIODevice::WriteOnly) || file.write(analysis->statsCsv()) < 0 || !file.commit())
             return fail("Could not write " + out + ": " + file.errorString());
         if (command.parser.isSet("json"))
@@ -224,6 +253,7 @@ int skill(const QStringList &arguments) {
     const QDir home = QDir::home();
     const QString directory = home.filePath(".agents/skills/cyto");
     QSaveFile file(directory + "/SKILL.md");
+    file.setDirectWriteFallback(false);
     if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(text) < 0 || !file.commit())
         return fail("Could not write " + file.fileName());
     const bool json = command.parser.isSet("json");

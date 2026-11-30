@@ -5,7 +5,8 @@ pkgdesc='Gate flow cytometry FCS files and export the statistics'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'xdg-desktop-portal')
-makedepends=('gcc' 'make')
+makedepends=('gcc' 'make' 'qt6-tools')
+checkdepends=('ttf-liberation')
 source=()
 sha256sums=()
 

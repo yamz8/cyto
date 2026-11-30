@@ -13,8 +13,8 @@ Dialog {
     Material.roundedScale: theme.radius
 
     background: Rectangle {
-        color: "#1b1b20"
-        border.color: "#2c2c34"
+        color: theme.background
+        border.color: theme.colors.selection
         radius: theme.radius
     }
     Overlay.modal: Rectangle { color: "#a0000000" }
@@ -22,7 +22,8 @@ Dialog {
         text: root.title
         padding: 24
         bottomPadding: 4
-        font.pixelSize: 17
+        font.pixelSize: theme.px(17)
+        color: theme.foreground
         font.bold: true
         elide: Text.ElideRight
     }
@@ -34,23 +35,23 @@ Dialog {
     Label {
         width: parent.width
         wrapMode: Text.Wrap
-        color: "#b4b4bc"
+        color: theme.colors.muted
         text: qsTr("Your gates, samples, or compensation have changes that aren't saved in a workspace yet.")
     }
 
     footer: DialogButtonBox {
         background: Item {}
-        Button {
+        ThemeButton {
             text: qsTr("Don't save")
             flat: true
             onClicked: { root.close(); root.discardChosen() }
         }
-        Button {
+        ThemeButton {
             text: qsTr("Cancel")
             flat: true
             onClicked: { root.close(); root.cancelChosen() }
         }
-        Button {
+        ThemeButton {
             id: saveButton
             text: qsTr("Save")
             highlighted: true
